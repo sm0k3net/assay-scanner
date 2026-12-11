@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><body>start<script>
+const one=(u)=>fetch(u,{headers:{Accept:'application/json'},cache:'no-store'}).then(r=>r.status).catch(e=>'ERR:'+e.name);
+Promise.all([one('/api/health'),one('/api/system/status')]).then(x=>{document.body.textContent='RESULT '+JSON.stringify(x)});
+</script></body>

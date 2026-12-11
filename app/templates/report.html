@@ -1,0 +1,1390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="Assay {{ report.version }}">
+<title>Assay · Vulnerability Assessment Report · {{ project.name }}</title>
+<style>{{ css|safe }}</style>
+</head>
+<body>
+
+<!-- ======================================================================= COVER -->
+<section class="cover" id="cover">
+  <div class="cover-topline"></div>
+
+  <div class="cover-band">
+    <div class="cover-brand">
+      <svg class="brand-mark" viewBox="0 0 64 64" role="img" aria-label="Assay mark">
+        <rect x="0.5" y="0.5" width="63" height="63" rx="12" fill="#ffffff" stroke="#e5e9f0"/>
+        <g transform="scale(0.125)">
+          <path d="M112 24h288l88 88v288l-88 88H112l-88-88V112z" fill="#000000"/>
+          <path d="M142 424 256 128l114 296" fill="none" stroke="#ffffff" stroke-width="46" stroke-linejoin="miter" stroke-miterlimit="8"/>
+          <path d="M198 310h116" fill="none" stroke="#ffffff" stroke-width="38"/>
+        </g>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">ASSAY</span>
+        <span class="brand-sub">Vulnerability Assessment</span>
+      </div>
+    </div>
+    <span class="cover-conf">CONFIDENTIAL</span>
+  </div>
+
+  <div class="cover-body">
+    <div class="cover-kicker">Security Assessment Report</div>
+    <h1 class="cover-title">Vulnerability<br>Assessment</h1>
+    <div class="cover-rule"></div>
+    <div class="cover-scan">{{ scan.name }}</div>
+    <div class="cover-client">{{ project.client or project.name }}{% if project.criticality_label %} · {{ project.criticality_label }} criticality{% endif %}</div>
+  </div>
+
+  <div class="cover-confidence">
+    <div class="cover-confidence-head">
+      <span>Finding confidence</span>
+      <span class="cover-confidence-total">{{ total }} recorded items</span>
+    </div>
+    <div class="cover-confidence-grid">
+      {% for c in confidence_rows %}
+      <div class="cc-item cc-{{ c.confidence }}">
+        <span class="cc-count">{{ c.count }}</span>
+        <span class="cc-label">{{ c.label }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="confidence-track cover-track">
+      {% for c in confidence_rows if c.count %}
+      <span class="confidence-seg conf-{{ c.confidence }}" style="width: {{ c.width }}%;"></span>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="cover-facts">
+    <div class="cover-fact">
+      <div class="cf-label">Prepared for</div>
+      <div class="cf-value">{{ project.client or project.name }}</div>
+    </div>
+    <div class="cover-fact">
+      <div class="cf-label">Project</div>
+      <div class="cf-value">{{ project.name }}</div>
+    </div>
+    <div class="cover-fact">
+      <div class="cf-label">Assessment window</div>
+      <div class="cf-value">{{ scan.date_range }}</div>
+    </div>
+    <div class="cover-fact">
+      <div class="cf-label">Report generated</div>
+      <div class="cf-value">{{ report.generated_display }}</div>
+    </div>
+  </div>
+
+  <div class="cover-scope">
+    <div class="cover-scope-head">
+      <span>Scope at a glance</span>
+      <span class="cover-profile">{{ scope.profile_label }} profile</span>
+    </div>
+    <div class="cover-scope-grid">
+      <div class="cs-item">
+        <span class="cs-num">{{ asset_total if asset_total else scope.target_count }}</span>
+        <span class="cs-lab">assets inventoried</span>
+      </div>
+      <div class="cs-item">
+        <span class="cs-num">{{ scope.tool_count }}</span>
+        <span class="cs-lab">tools executed</span>
+      </div>
+      <div class="cs-item">
+        <span class="cs-num">{{ assessed_total }}</span>
+        <span class="cs-lab">assessed findings</span>
+      </div>
+      <div class="cs-item">
+        <span class="cs-num">{{ kev_count }}</span>
+        <span class="cs-lab">KEV entries</span>
+      </div>
+      <div class="cs-item">
+        <span class="cs-num">{{ eol_total + patch_total }}</span>
+        <span class="cs-lab">EOL / patch gaps</span>
+      </div>
+    </div>
+    <p class="cover-scope-text">{{ scope.summary }}</p>
+  </div>
+
+  <div class="cover-foot">
+    <span>Assay v{{ report.version }} · {{ report.id }}</span>
+    <span>CONFIDENTIAL — authorized recipients only</span>
+  </div>
+
+</section>
+
+<!-- ======================================================================= TOC -->
+<section class="section toc-section" id="toc">
+  <div class="section-head">
+    <span class="section-num">00</span>
+    <div class="section-head-text">
+      <h2>Contents</h2>
+      <p class="section-sub">Report structure, confidence model and document control.</p>
+    </div>
+  </div>
+
+  <nav class="toc" aria-label="Contents">
+    <a class="toc-item" href="#summary">
+      <span class="toc-num">01</span>
+      <span class="toc-title">Executive summary</span>
+      <span class="toc-lead"></span>
+      <span class="toc-meta">Risk posture · KEV · lifecycle</span>
+    </a>
+    <a class="toc-item" href="#scope">
+      <span class="toc-num">02</span>
+      <span class="toc-title">Scope &amp; methodology</span>
+      <span class="toc-lead"></span>
+      <span class="toc-meta">PTES · tooling · credentialed coverage · limitations</span>
+    </a>
+    <a class="toc-item" href="#assets">
+      <span class="toc-num">03</span>
+      <span class="toc-title">Asset inventory</span>
+      <span class="toc-lead"></span>
+      <span class="toc-meta">{{ asset_total }} assets · {{ asset_service_rows|length }} services</span>
+    </a>
+    <a class="toc-item" href="#patching">
+      <span class="toc-num">04</span>
+      <span class="toc-title">Missing patches &amp; end-of-life</span>
+      <span class="toc-lead"></span>
+      <span class="toc-meta">{{ patch_total }} patch gaps · {{ eol_total }} EOL finding{{ "" if eol_total == 1 else "s" }}</span>
+    </a>
+    <a class="toc-item" href="#findings-summary">
+      <span class="toc-num">05</span>
+      <span class="toc-title">Findings overview</span>
+      <span class="toc-lead"></span>
+      <span class="toc-meta">{{ assessed_total }} assessed · {{ kev_count }} KEV · {{ observation_total }} observations</span>
+    </a>
+    <a class="toc-item" href="#findings">
+      <span class="toc-num">06</span>
+      <span class="toc-title">Detailed findings</span>
+      <span class="toc-lead"></span>
+      <span class="toc-meta">Evidence · remediation · ownership</span>
+    </a>
+    <a class="toc-item" href="#appendix">
+      <span class="toc-num">07</span>
+      <span class="toc-title">Appendices</span>
+      <span class="toc-lead"></span>
+      <span class="toc-meta">Observations · triage · coverage · inventory · glossary</span>
+    </a>
+  </nav>
+
+  <div class="confidence-model">
+    <div class="confidence-model-head">
+      <span class="block-eyebrow">Confidence model</span>
+      <span class="confidence-model-total">{{ total }} recorded items</span>
+    </div>
+    <div class="confidence-model-grid">
+      {% for c in confidence_rows %}
+      <div class="cm-item cm-{{ c.confidence }}">
+        <div class="cm-top">
+          <span class="chip chip-{{ c.confidence }}">{{ c.label }}</span>
+          <span class="cm-count">{{ c.count }}</span>
+        </div>
+        <p class="cm-desc">{{ c.description }}</p>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="confidence-model-note">Only confirmed and likely vulnerabilities contribute to
+      the exposure score and appear in the findings sections. Informational observations are
+      recorded separately in Appendix A and never inflate risk totals. False positives are
+      excluded from every count and listed only in the triage appendix.</p>
+  </div>
+
+  <div class="toc-note">
+    <strong>How to read this report.</strong> Findings are ordered by severity, then by risk
+    score and CVSS base score. Each finding carries a confidence chip, KEV and EPSS signals,
+    and an owner/due date where triage has been recorded. Patching and end-of-life evidence
+    is separated in Section 04, and the asset inventory in Section 03 shows which hosts were
+    inventoried and which were verified with credentials. Every statement is traceable to the
+    tool output captured in Appendix C; anything the assessment could not verify is stated as
+    a limitation in Section 02.
+  </div>
+
+  <div class="doc-control">
+    <h3 class="block-title">Document control</h3>
+    <table class="data-table meta-table">
+      <tbody>
+        <tr><th>Prepared for</th><td>{{ project.client or project.name }}</td></tr>
+        <tr><th>Prepared by</th><td>Assay Automated Assessment Platform</td></tr>
+        <tr><th>Report ID</th><td class="mono-sm">{{ report.id }}</td></tr>
+        <tr><th>Version</th><td>1.0 · generated {{ report.generated_display }}</td></tr>
+        <tr><th>Classification</th><td>{{ report.classification }}</td></tr>
+        <tr><th>Distribution</th><td>Client and authorized recipients only</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ======================================================================= SUMMARY -->
+<section class="section" id="summary">
+  <div class="section-head">
+    <span class="section-num">01</span>
+    <div class="section-head-text">
+      <h2>Executive summary</h2>
+      <p class="section-sub">Overall exposure, exploited-in-the-wild risk and the work that matters first.</p>
+    </div>
+  </div>
+
+  <p class="lead">{{ narrative.paragraphs[0] }}</p>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5V3Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 9h8M8 13h8M8 17h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </div>
+      <div class="kpi-value">{{ total }}</div>
+      <div class="kpi-label">Findings recorded</div>
+      <div class="kpi-note">{{ assessed_total }} assessed · {{ observation_total }} observations{% if false_positive_total %} · {{ false_positive_total }} rejected{% endif %}</div>
+    </div>
+    <div class="kpi kpi-alert">
+      <div class="kpi-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.1" fill="currentColor"/></svg>
+      </div>
+      <div class="kpi-value">{{ counts.critical + counts.high }}</div>
+      <div class="kpi-label">Critical &amp; high</div>
+      <div class="kpi-note">Confirmed and likely only</div>
+    </div>
+    <div class="kpi kpi-kev">
+      <div class="kpi-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.8 22 19 9.8h-6.4L13 2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="kpi-value">{{ kev_count }}</div>
+      <div class="kpi-label">KEV entries</div>
+      <div class="kpi-note">Known exploited in the wild</div>
+    </div>
+    <div class="kpi kpi-patch">
+      <div class="kpi-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v4H4zM4 15h16v4H4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 7v4M16 15v4" stroke="currentColor" stroke-width="1.6"/></svg>
+      </div>
+      <div class="kpi-value">{{ patch_total + eol_total }}</div>
+      <div class="kpi-label">Patch &amp; EOL gaps</div>
+      <div class="kpi-note">{{ patch_total }} missing patches · {{ eol_total }} end-of-life finding{{ "" if eol_total == 1 else "s" }}</div>
+    </div>
+  </div>
+
+  <div class="summary-columns">
+    <div class="card chart-card">
+      <h3 class="card-title">Severity distribution</h3>
+      <div class="donut-wrap">
+        <svg class="donut" viewBox="0 0 220 220" role="img"
+             aria-label="Assessed findings by severity: {% for s in severity_rows %}{{ s.label }} {{ s.count }}{% if not loop.last %}, {% endif %}{% endfor %}">
+          <circle cx="110" cy="110" r="{{ donut.radius }}" fill="none" stroke="#e2e8f0" stroke-width="26"/>
+          {% for seg in donut.segments %}
+          <circle cx="110" cy="110" r="{{ donut.radius }}" fill="none"
+                  stroke="{{ seg.color }}" stroke-width="26"
+                  stroke-dasharray="{{ seg.dash }}" stroke-dashoffset="{{ seg.offset }}"
+                  transform="rotate(-90 110 110)"/>
+          {% endfor %}
+          <circle cx="110" cy="110" r="55" fill="#ffffff"/>
+          <text x="110" y="106" text-anchor="middle" class="donut-total">{{ donut.total }}</text>
+          <text x="110" y="127" text-anchor="middle" class="donut-caption">ASSESSED</text>
+        </svg>
+        <table class="legend">
+          <tbody>
+            {% for s in severity_rows %}
+            <tr>
+              <td class="legend-key"><span class="legend-dot" style="background: {{ s.color }};"></span>{{ s.label }}</td>
+              <td class="legend-count">{{ s.count }}</td>
+              <td class="legend-pct">{{ "%.0f"|format(s.percent) }}%</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="chart-note">Severity profile of confirmed and likely findings. Observations and
+        false positives are excluded.</p>
+    </div>
+
+    <div class="card posture-card posture-{{ risk.tone }}">
+      <div class="posture-head">
+        <span class="posture-label">Risk posture</span>
+        <span class="posture-badge">{{ risk.label }}</span>
+      </div>
+      <div class="posture-score">{{ risk.score }}<span class="posture-denom">/100</span></div>
+      <div class="posture-bar">
+        <span class="posture-fill" style="width: {{ risk.score }}%;"></span>
+      </div>
+      <p class="posture-text">{{ risk.summary }}</p>
+      <div class="posture-action">
+        <span class="posture-action-label">Recommended action</span>
+        <span>{{ risk.action }}</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="narrative">
+    {% for para in narrative.paragraphs[1:] %}
+    <p>{{ para }}</p>
+    {% endfor %}
+  </div>
+
+  <div class="signal-grid">
+    <div class="signal-card">
+      <span class="signal-label">Highest finding risk</span>
+      <span class="signal-value risk-{{ risk_extra.max_tone }}">{{ risk_extra.max }}</span>
+      <span class="signal-note">Mean {{ risk_extra.mean }} across {{ risk_extra.scored }} scored findings</span>
+    </div>
+    <div class="signal-card">
+      <span class="signal-label">KEV exposure</span>
+      <span class="signal-value">{{ risk_extra.kev }}</span>
+      <span class="signal-note">Listed on the CISA Known Exploited Vulnerabilities catalog</span>
+    </div>
+    <div class="signal-card">
+      <span class="signal-label">End-of-life findings</span>
+      <span class="signal-value">{{ risk_extra.eol }}</span>
+      <span class="signal-note">{{ eol_assets }} asset{{ "" if eol_assets == 1 else "s" }} affected · platform upgrade needed</span>
+    </div>
+    <div class="signal-card">
+      <span class="signal-label">Fixable by patching</span>
+      <span class="signal-value">{{ patchable_count }}</span>
+      <span class="signal-note">Findings with a vendor-fixed version recorded</span>
+    </div>
+  </div>
+
+  <div class="confidence-panel">
+    <div class="confidence-panel-head">
+      <div>
+        <span class="block-eyebrow">Assessment confidence</span>
+        <p class="confidence-panel-sub">How strongly the recorded issues are proven.</p>
+      </div>
+      <span class="confidence-panel-total">{{ total }} recorded</span>
+    </div>
+    <div class="confidence-tiles">
+      {% for c in confidence_rows %}
+      <div class="confidence-tile ct-{{ c.confidence }}">
+        <span class="ct-count">{{ c.count }}</span>
+        <span class="ct-label"><span class="confidence-dot" style="background: {{ c.color }};"></span>{{ c.label }}</span>
+        <span class="ct-pct">{{ "%.0f"|format(c.percent) }}% of recorded</span>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="confidence-track" role="img"
+         aria-label="Confidence mix: {% for c in confidence_rows %}{{ c.label }} {{ c.count }}{% if not loop.last %}, {% endif %}{% endfor %}">
+      {% for c in confidence_rows if c.count %}
+      <span class="confidence-seg conf-{{ c.confidence }}" style="width: {{ c.width }}%;"></span>
+      {% endfor %}
+    </div>
+    <p class="confidence-panel-note">Confirmed and likely items are assessed as vulnerabilities.
+      Informational items are observations only: they do not contribute to the exposure score
+      and are listed in Appendix A.</p>
+  </div>
+
+  <div class="card lifecycle-card">
+    <div class="confidence-panel-head">
+      <div>
+        <span class="block-eyebrow">Remediation lifecycle</span>
+        <p class="confidence-panel-sub">Triage state of the {{ lifecycle_total }} non-rejected finding{{ "" if lifecycle_total == 1 else "s" }}.</p>
+      </div>
+      <span class="confidence-panel-total">{{ total }} active</span>
+    </div>
+    <div class="lifecycle-grid">
+      {% for s in lifecycle_rows %}
+      <div class="lc-item">
+        <div class="lc-top">
+          <span class="lc-name"><span class="lc-dot" style="background: {{ s.color }};"></span>{{ s.label }}</span>
+          <span class="lc-count">{{ s.count }}</span>
+        </div>
+        <div class="lc-track"><span class="lc-fill" style="width: {{ s.width }}%; background: {{ s.color }};"></span></div>
+      </div>
+      {% endfor %}
+    </div>
+    {% if owner_counts %}
+    <p class="chart-note">
+      Ownership recorded:
+      {% for owner, count in owner_counts.items() %}{{ owner }} ({{ count }}){% if not loop.last %}, {% endif %}{% endfor %}.
+      Findings without an assigned owner are shown as unowned remediation risk.
+    </p>
+    {% endif %}
+  </div>
+
+  <h3 class="block-title page-start">Remediation priorities</h3>
+  <p class="lead-sm">Findings ranked by the Assay risk score, which blends CVSS severity with
+    KEV and EPSS likelihood and asset context. A KEV entry outranks a higher CVSS score that is
+    not known to be exploited.</p>
+
+  {% if top_risks %}
+  <div class="risk-list">
+    {% for f in top_risks %}
+    <div class="risk-row">
+      <span class="chip chip-{{ f.severity }}">{{ f.severity_label }}</span>
+      <span class="risk-name"><a class="table-link" href="#finding-{{ f.id }}">{{ f.name }}</a>
+        <span class="risk-asset">{{ f.asset }}{% if f.cve != "—" %} · {{ f.cve }}{% endif %}{% if f.kev %} · KEV{% endif %}</span>
+      </span>
+      <span class="risk-bar"><span style="width: {{ f.risk_width }}%;"></span></span>
+      <span class="risk-score risk-{{ f.risk_tone }}">{{ f.risk_display }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-panel compact">No risk-scored findings were recorded. Risk scores are
+    populated when CVSS severity is available from the detecting tool.</div>
+  {% endif %}
+
+  <div class="keep-block">
+  <h3 class="block-title">Key findings at a glance</h3>
+  {% if top_findings %}
+  <table class="data-table key-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th>
+        <th class="col-sev">Severity</th>
+        <th class="col-conf">Confidence</th>
+        <th>Finding</th>
+        <th class="col-asset">Asset</th>
+        <th class="col-cvss">CVSS</th>
+        <th class="col-risk">Risk</th>
+        <th class="col-signals">Signals</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in top_findings %}
+      <tr>
+        <td class="col-num">{{ f.idx }}</td>
+        <td class="col-sev"><span class="chip chip-{{ f.severity }}">{{ f.severity_label }}</span></td>
+        <td class="col-conf"><span class="chip chip-{{ f.confidence }}">{{ f.confidence_label }}</span></td>
+        <td><a class="table-link" href="#finding-{{ f.id }}">{{ f.name }}</a></td>
+        <td class="asset-cell"><span class="asset-host">{{ f.host }}</span>{% if f.port %}<span class="asset-port">:{{ f.port }}</span>{% endif %}</td>
+        <td class="col-cvss">{{ f.cvss_display }}</td>
+        <td class="col-risk"><span class="risk risk-{{ f.risk_tone }}">{{ f.risk_display }}</span></td>
+        <td class="col-signals">
+          {% if f.kev %}<span class="badge badge-kev">KEV</span>{% endif %}
+          {% if f.epss_pct is not none %}<span class="badge badge-epss">EPSS {{ f.epss_display }}</span>{% endif %}
+          {% if not f.kev and f.epss_pct is none %}<span class="muted">—</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif total > 0 %}
+  <div class="empty-panel">
+    <div class="empty-title">No confirmed or likely vulnerabilities</div>
+    <p>This assessment recorded only informational observations. They are listed in
+      Appendix A and are deliberately excluded from the key findings table and exposure
+      score so that observations are never presented as vulnerabilities.</p>
+  </div>
+  {% else %}
+  <div class="empty-panel">
+    <div class="empty-title">No findings were recorded</div>
+    <p>The configured checks did not detect known issues within the tested scope. This does
+      not guarantee the absence of vulnerabilities — see the limitations in Section 02 and
+      the coverage evidence in Appendix C before drawing assurance conclusions.</p>
+  </div>
+  {% endif %}
+  </div>
+
+  {% if observation_total and top_findings %}
+  <div class="observation-callout">
+    <span class="observation-callout-count">{{ observation_total }}</span>
+    <div>
+      <strong>Informational {{ "observation" if observation_total == 1 else "observations" }}</strong>
+      <p>Recorded separately and excluded from the key findings table and risk score.
+        See <a href="#observations">Appendix A · Observations &amp; informational items</a>.</p>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<!-- ======================================================================= SCOPE -->
+<section class="section" id="scope">
+  <div class="section-head">
+    <span class="section-num">02</span>
+    <div class="section-head-text">
+      <h2>Scope &amp; methodology</h2>
+      <p class="section-sub">What was authorized, how it was tested, what was authenticated and what cannot be verified.</p>
+    </div>
+  </div>
+
+  <h3 class="block-title">Authorized scope</h3>
+  <p class="lead-sm">{{ scope.summary }} Testing was restricted to the assets listed below;
+    no other hosts, domains or services were contacted.</p>
+
+  {% if targets %}
+  <table class="data-table scope-table">
+    <thead>
+      <tr><th class="col-num">#</th><th class="col-kind">Kind</th><th>Asset</th><th>Label</th><th>Tags</th></tr>
+    </thead>
+    <tbody>
+      {% for t in targets %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td class="col-kind"><span class="kind-badge">{{ t.kind_label }}</span></td>
+        <td class="mono-sm">{{ t.value }}</td>
+        <td>{{ t.label or "—" }}</td>
+        <td class="muted">{{ t.tags|join(", ") if t.tags else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-panel compact">No targets are linked to this scan.</div>
+  {% endif %}
+
+  <div class="meta-grid">
+    <div class="meta-item"><span class="meta-label">Assessment profile</span><span class="meta-value">{{ scope.profile_label }}</span></div>
+    <div class="meta-item"><span class="meta-label">Scan status</span><span class="meta-value">{{ scan.status|capitalize }} · {{ scan.progress }}%{% if scan.partial %} · partial coverage{% endif %}</span></div>
+    <div class="meta-item"><span class="meta-label">Assessment window</span><span class="meta-value">{{ scan.date_range }}</span></div>
+    <div class="meta-item"><span class="meta-label">Tools executed</span><span class="meta-value">{{ scope.tool_count }}</span></div>
+    <div class="meta-item"><span class="meta-label">Assets inventoried</span><span class="meta-value">{{ asset_total }}</span></div>
+    <div class="meta-item"><span class="meta-label">Recorded tasks</span><span class="meta-value">{{ scope.step_count }}</span></div>
+    <div class="meta-item"><span class="meta-label">Credentialed hosts</span><span class="meta-value">{{ authenticated_count }}{% if asset_total %} of {{ asset_total }}{% endif %}</span></div>
+    <div class="meta-item"><span class="meta-label">Authorization</span><span class="meta-value">{% if authorization_note %}Confirmed — see note{% else %}Confirmed by operator{% endif %}</span></div>
+  </div>
+
+  {% if authorization_note %}
+  <div class="note-box">
+    <span class="note-box-label">Authorization note</span>
+    <p>{{ authorization_note }}</p>
+  </div>
+  {% endif %}
+
+  <h3 class="block-title">Assessment approach</h3>
+  <p class="lead-sm">Testing proceeded phase by phase under the PTES model. Discovery mapped
+    reachable hosts and exposed services; enumeration identified the technologies, content and
+    application surface behind each service; vulnerability analysis applied template, signature,
+    version and advisory checks; verification reproduced high-impact conditions within the
+    authorized testing window. Infrastructure checks additionally correlated service banners and,
+    where a credential was supplied, read-only package inventory against OSV advisories.
+    Conditions that could not be reproduced were retained as observations rather than escalated
+    as confirmed findings.</p>
+  <p class="lead-sm">Every tool invocation is recorded with its command line, exit code, duration
+    and coverage counters. Findings from different tools are normalized into one schema,
+    de-duplicated by fingerprint and ordered by severity, risk score and CVSS so that evidence
+    remains reproducible and traceable to a specific test run.</p>
+
+  <h3 class="block-title">Confidence, severity and risk</h3>
+  <p class="lead-sm">Each recorded item is assigned a confidence level during normalization.
+    <strong>Confirmed</strong> means content validation, an authenticated package check or a
+    reproduced proof supports the claim; <strong>likely</strong> means a strong heuristic,
+    banner/version correlation or advisory match exists but was not fully proven;
+    <strong>informational</strong> means the item is an observation, metadata or hardening note.
+    Only confirmed and likely findings contribute to the exposure score, severity distribution
+    and key findings table. The Assay risk score combines CVSS with CISA KEV and EPSS signals
+    (0–100) to prioritise remediation; it is a prioritisation aid, not a universal industry
+    score.</p>
+
+  <h3 class="block-title">PTES execution phases</h3>
+  <p class="lead-sm">Assay follows the Penetration Testing Execution Standard. Each phase is
+    recorded with the tools it actually ran, the resulting task status and the findings it
+    contributed. Phases without tool steps are process phases completed by the platform.</p>
+
+  <table class="data-table phase-table">
+    <thead>
+      <tr><th class="col-phase">Phase</th><th>Objective</th><th>Tools executed</th><th class="col-state">Status</th></tr>
+    </thead>
+    <tbody>
+      {% for p in phase_rows %}
+      <tr>
+        <td class="col-phase"><span class="phase-name">{{ p.label }}</span></td>
+        <td>{{ p.objective }}</td>
+        <td class="mono-sm">{{ p.tools_label }}</td>
+        <td class="col-state"><span class="state state-{{ p.state }}">{{ p.state_label }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3 class="block-title">Tools actually executed &amp; coverage</h3>
+  {% if tool_rows %}
+  <table class="data-table coverage-table">
+    <thead>
+      <tr>
+        <th>Tool</th><th class="col-phase">Phase</th><th class="col-runs">Runs</th>
+        <th class="col-state">Result</th><th>Observed coverage</th><th class="col-dur">Duration</th><th class="col-found">Findings</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for t in tool_rows %}
+      <tr>
+        <td><span class="log-tool">{{ t.tool }}</span></td>
+        <td class="col-phase">{{ t.phase }}</td>
+        <td class="col-runs">{{ t.runs }}</td>
+        <td class="col-state"><span class="state state-{{ t.status }}">{{ t.status_label }}</span></td>
+        <td class="coverage-cell">{{ t.coverage }}</td>
+        <td class="col-dur">{{ t.duration }}</td>
+        <td class="col-found">{{ t.findings }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="chart-note">Coverage counters are taken from each tool's own step summary. A tool
+    that reports no counters may still have run; the run log in Appendix C is authoritative for
+    command lines and exit codes.</p>
+  {% else %}
+  <div class="empty-panel compact">No tool runs were recorded for this scan, so coverage cannot
+    be evidenced.</div>
+  {% endif %}
+
+  <h3 class="block-title">Credentialed coverage</h3>
+  <div class="credential-panel {% if credential_coverage.authenticated %}cred-ok{% else %}cred-warn{% endif %}">
+    <div class="credential-head">
+      <div class="credential-state">
+        {% if credential_coverage.authenticated %}
+        <span class="cred-dot cred-dot-ok"></span>
+        <span>Authenticated read-only verification: {{ credential_coverage.authenticated_count }} host{{ "" if credential_coverage.authenticated_count == 1 else "s" }}</span>
+        {% elif credential_coverage.configured %}
+        <span class="cred-dot cred-dot-warn"></span>
+        <span>Credential configured, authentication not proven</span>
+        {% else %}
+        <span class="cred-dot cred-dot-off"></span>
+        <span>Unavailable — no SSH credential was used for this scan</span>
+        {% endif %}
+      </div>
+      <span class="credential-pct">{{ "%.0f"|format(credential_coverage.coverage_pct) }}% of inventoried assets</span>
+    </div>
+    <div class="credential-bar"><span style="width: {{ credential_coverage.coverage_pct }}%;"></span></div>
+    <p class="credential-note">
+      {% if credential_coverage.authenticated %}
+      Package inventory and OS release were read over SSH without sudo, writes or file reads
+      outside the approved command set. This gives direct evidence for installed versions on
+      the hosts below; hosts without a successful session remain banner-only.
+      {% elif credential_coverage.configured %}
+      A credential exists for this project, but no successful authenticated session is recorded
+      in the scan steps. Installed package versions, missing OS patches and local hardening
+      therefore cannot verify — patch statements elsewhere in this report are advisory matches.
+      {% else %}
+      All checks were performed unauthenticated. This report cannot verify installed package
+      versions, missing OS patches or local configuration hardening; patch and EOL statements
+      are inferred from network banners and public advisories only.
+      {% endif %}
+    </p>
+  </div>
+
+  {% if credential_rows %}
+  <table class="data-table credential-table">
+    <thead>
+      <tr>
+        <th>Credential</th><th class="col-user">Username</th><th class="col-auth">Auth</th>
+        <th>Target</th><th class="col-port">Port</th><th class="col-state">Used</th><th class="col-dur">Last used</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in credential_rows %}
+      <tr>
+        <td>{{ c.name }} <span class="muted">({{ c.protocol }})</span></td>
+        <td class="col-user mono-sm">{{ c.username or "—" }}</td>
+        <td class="col-auth"><span class="kind-badge">{{ c.auth_type }}</span></td>
+        <td class="mono-sm">{{ c.target }}</td>
+        <td class="col-port">{{ c.port }}</td>
+        <td class="col-state">{% if c.used %}<span class="state state-ok">In use</span>{% else %}<span class="state state-empty">Available</span>{% endif %}</td>
+        <td class="col-dur">{{ c.last_used_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="chart-note">Credential metadata only. Secrets are stored encrypted, are never read
+    into this report and never appear in API responses, logs or evidence.</p>
+  {% endif %}
+
+  {% if authenticated_hosts %}
+  <table class="data-table auth-table">
+    <thead>
+      <tr><th>Authenticated host</th><th>Operating system (as reported)</th><th>Packages queried</th><th>Tool</th></tr>
+    </thead>
+    <tbody>
+      {% for h in authenticated_hosts %}
+      <tr>
+        <td class="mono-sm">{{ h.host }}</td>
+        <td>{{ h.os }}</td>
+        <td class="col-found">{{ h.packages or "—" }}</td>
+        <td>{{ h.tool }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if scan.options %}
+  <h3 class="block-title">Scan configuration</h3>
+  <table class="data-table option-table">
+    <thead><tr><th class="col-opt">Option</th><th>Value</th></tr></thead>
+    <tbody>
+      {% for key, value in scan.options.items() %}
+      <tr><td class="mono-sm">{{ key }}</td><td class="mono-sm">{{ value }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h3 class="block-title" id="limitations">Limitations &amp; cannot-verify statements</h3>
+  <p class="lead-sm">The following statements bound the assurance this report can provide.
+    Absence of a finding is not evidence of absence when coverage is partial or unauthenticated.</p>
+  <div class="limitation-grid">
+    {% for l in limitations %}
+    <div class="limitation limitation-{{ l.kind }}">
+      <div class="limitation-head">
+        <span class="limitation-mark">!</span>
+        <span class="limitation-title">{{ l.title }}</span>
+      </div>
+      <p>{{ l.text }}</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- ======================================================================= ASSETS -->
+<section class="section" id="assets">
+  <div class="section-head">
+    <span class="section-num">03</span>
+    <div class="section-head-text">
+      <h2>Asset inventory</h2>
+      <p class="section-sub">Hosts, operating systems, exposed services and per-asset exposure.</p>
+    </div>
+  </div>
+
+  <p class="lead-sm">{{ asset_total }} asset{{ "" if asset_total == 1 else "s" }} and
+    {{ asset_service_rows|length }} exposed service{{ "" if asset_service_rows|length == 1 else "s" }}
+    were inventoried from the {{ inventory_source }}. Assets are de-duplicated per project and
+    carry the highest resolved severity, KEV and EOL state of their findings.</p>
+
+  <div class="mini-kpi-grid">
+    <div class="mini-kpi"><span class="mini-value">{{ asset_total }}</span><span class="mini-label">Assets</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ asset_service_rows|length }}</span><span class="mini-label">Services</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ authenticated_assets }}</span><span class="mini-label">Credentialed</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ eol_assets }}</span><span class="mini-label">EOL hosts</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ asset_total - authenticated_assets }}</span><span class="mini-label">Banner-only</span></div>
+  </div>
+
+  {% if asset_rows %}
+  <table class="data-table asset-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th>
+        <th>Asset</th>
+        <th class="col-os">Operating system</th>
+        <th class="col-crit">Criticality</th>
+        <th class="col-owner">Owner</th>
+        <th class="col-svc">Services</th>
+        <th class="col-found">Findings</th>
+        <th class="col-sev">Max</th>
+        <th class="col-flag">Flags</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in asset_rows %}
+      <tr>
+        <td class="col-num">{{ a.idx }}</td>
+        <td>
+          <span class="asset-host">{{ a.host }}</span>
+          {% if a.ip != "—" and a.ip != a.host %}<span class="asset-sub">{{ a.ip }}</span>{% endif %}
+          {% if a.hostname %}<span class="asset-sub">{{ a.hostname }}</span>{% endif %}
+          {% if a.derived %}<span class="asset-sub">derived from scan telemetry</span>{% endif %}
+        </td>
+        <td class="col-os">{{ a.os_label }}{% if a.os_accuracy %}<span class="asset-sub">{{ a.os_accuracy }}% accuracy</span>{% endif %}</td>
+        <td class="col-crit"><span class="crit crit-{{ a.criticality }}">{{ a.criticality_label }}</span></td>
+        <td class="col-owner">{{ a.owner }}</td>
+        <td class="col-svc">{{ a.service_count }}</td>
+        <td class="col-found">{{ a.finding_count }}{% if a.observation_count %}<span class="asset-sub">+{{ a.observation_count }} obs</span>{% endif %}</td>
+        <td class="col-sev">{% if a.max_severity %}<span class="chip chip-{{ a.max_severity }}">{{ a.max_severity_label }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td class="col-flag">
+          {% if a.kev_count %}<span class="badge badge-kev">KEV {{ a.kev_count }}</span>{% endif %}
+          {% if a.eol %}<span class="badge badge-eol">EOL</span>{% endif %}
+          {% if a.authenticated %}<span class="badge badge-auth">SSH</span>{% endif %}
+          {% if not a.kev_count and not a.eol and not a.authenticated %}<span class="muted">—</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-panel">
+    <div class="empty-title">No assets could be inventoried</div>
+    <p>No asset inventory rows and no host/service telemetry were available for this scan. The
+      target inventory in Appendix D lists the authorized scope; coverage could not be
+      evidenced beyond that.</p>
+  </div>
+  {% endif %}
+
+  {% if asset_service_rows %}
+  <h3 class="block-title">Service exposure</h3>
+  <table class="data-table service-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th><th class="col-asset">Asset</th><th class="col-port">Port</th>
+        <th class="col-svc">Service</th><th>Product</th><th class="col-ver">Version</th><th class="col-state">State</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in asset_service_rows %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td class="mono-sm">{{ s.asset }}</td>
+        <td class="col-port">{{ s.port }}/{{ s.protocol }}</td>
+        <td class="col-svc">{{ s.service }}</td>
+        <td>{{ s.product or "—" }}</td>
+        <td class="col-ver mono-sm">{{ s.version or "—" }}</td>
+        <td class="col-state"><span class="state state-open">{{ s.state }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="chart-note">Service versions are banner-derived unless the host is marked SSH in the
+    inventory, in which case package inventory was read directly. Banner versions can differ
+    from the patched package version — see Section 02 limitations.</p>
+  {% endif %}
+</section>
+
+<!-- ======================================================================= PATCHING -->
+<section class="section" id="patching">
+  <div class="section-head">
+    <span class="section-num">04</span>
+    <div class="section-head-text">
+      <h2>Missing patches &amp; end-of-life</h2>
+      <p class="section-sub">Installed versus fixed versions, CVE evidence and platforms that no longer receive security updates.</p>
+    </div>
+  </div>
+
+  <p class="lead-sm">Patch gaps are derived from advisory matching against observed versions and,
+    where authentication succeeded, from the installed package database. End-of-life software
+    cannot be remediated by patching alone and requires a platform upgrade.</p>
+
+  <div class="mini-kpi-grid">
+    <div class="mini-kpi mini-kpi-alert"><span class="mini-value">{{ patch_total }}</span><span class="mini-label">Missing patches</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ eol_total }}</span><span class="mini-label">EOL findings</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ patchable_count }}</span><span class="mini-label">With fixed version</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ kev_count }}</span><span class="mini-label">KEV-linked</span></div>
+    <div class="mini-kpi"><span class="mini-value">{{ credential_coverage.authenticated_count }}</span><span class="mini-label">Verified by SSH</span></div>
+  </div>
+
+  <h3 class="block-title">Missing patch register</h3>
+  {% if patch_rows %}
+  <table class="data-table patch-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th>
+        <th class="col-asset">Asset</th>
+        <th class="col-pkg">Package / state</th>
+        <th class="col-versions">Installed → fixed</th>
+        <th class="col-cve">CVE</th>
+        <th class="col-adv">Advisory</th>
+        <th class="col-cvss">CVSS</th>
+        <th class="col-conf">Confidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in patch_rows %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td class="asset-cell">{{ p.asset }}</td>
+        <td class="col-pkg">
+          {{ p.product }}
+          <span class="asset-sub"><span class="patch {{ 'patch-' ~ (p.patch_status|replace('_','-')) if p.patch_status else 'patch-recorded' }}">{{ p.patch_label }}</span>{% if p.kev %} <span class="badge badge-kev">KEV</span>{% endif %}</span>
+        </td>
+        <td class="col-versions mono-sm">
+          <span>{{ p.installed_version }}</span>
+          <span class="version-arrow">→ {{ p.fixed_version }}</span>
+        </td>
+        <td class="col-cve mono-sm">{{ p.cve }}</td>
+        <td class="col-adv mono-sm">{{ p.advisory }}</td>
+        <td class="col-cvss">{{ p.cvss }}</td>
+        <td class="col-conf"><span class="chip chip-{{ p.confidence }}">{{ p.confidence_label }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="chart-note">A missing patch is only actionable if the affected service is reachable
+    from an untrusted network. Fixed versions are the vendor's first non-vulnerable release for
+    the matched CVE; confirm against the vendor advisory before scheduling.</p>
+  {% else %}
+  <div class="empty-panel">
+    <div class="empty-title">No missing-patch findings</div>
+    <p>No finding carried a fixed version, patch state or unpatched-version framing. This is a
+      coverage statement, not proof that every host is fully patched
+      {%- if not credential_coverage.authenticated %}; without an authenticated session the
+      package database could not be inspected{% endif %}.</p>
+  </div>
+  {% endif %}
+
+  <h3 class="block-title">End-of-life software</h3>
+  {% if eol_rows %}
+  <table class="data-table eol-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th><th class="col-asset">Asset</th><th>Product / platform</th>
+        <th class="col-ver">Installed</th><th class="col-ver">Latest</th>
+        <th class="col-cvss">CVSS</th><th class="col-conf">Confidence</th><th>Evidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in eol_rows %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td class="asset-cell">{{ e.asset }}</td>
+        <td>{{ e.product }}</td>
+        <td class="col-ver mono-sm">{{ e.version }}</td>
+        <td class="col-ver mono-sm">{{ e.fixed_version }}</td>
+        <td class="col-cvss">{{ e.cvss }}</td>
+        <td class="col-conf"><span class="chip chip-{{ e.confidence }}">{{ e.confidence_label }}</span></td>
+        <td class="evidence-cell">{{ e.evidence }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="note-box warning-note">
+    <span class="note-box-label">End-of-life requires an upgrade</span>
+    <p>Vendors stop issuing security fixes when a release reaches end of life, so patching does
+      not restore assurance. Plan an upgrade to a supported release and isolate the affected
+      hosts until then. Re-test after the migration.</p>
+  </div>
+  {% else %}
+  <div class="empty-panel compact">No end-of-life operating system or product versions were
+    matched for this scan. Unmatched versions produce no EOL finding by design; unknown is not
+    the same as supported.</div>
+  {% endif %}
+</section>
+
+<!-- ======================================================================= FINDINGS SUMMARY -->
+<section class="section" id="findings-summary">
+  <div class="section-head">
+    <span class="section-num">05</span>
+    <div class="section-head-text">
+      <h2>Findings overview</h2>
+      <p class="section-sub">Assessed vulnerabilities ordered by severity, risk score and CVSS.</p>
+    </div>
+  </div>
+
+  <div class="sev-strip">
+    {% for s in severity_rows %}
+    <div class="sev-strip-item sev-{{ s.severity }}">
+      <span class="sev-strip-count">{{ s.count }}</span>
+      <span class="sev-strip-label">{{ s.label }}</span>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="overview-note">
+    <span class="badge badge-kev">KEV</span> known exploited in the wild ·
+    <span class="badge badge-epss">EPSS</span> 30-day exploitation probability ·
+    <span class="risk risk-high">Risk</span> Assay 0–100 prioritisation score.
+    False positives ({{ false_positive_total }}) are excluded from this table and listed in
+    Appendix B.
+  </div>
+
+  {% if vuln_findings %}
+  <table class="data-table findings-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th>
+        <th class="col-sev">Severity</th>
+        <th class="col-conf">Confidence</th>
+        <th>Finding</th>
+        <th class="col-asset">Asset</th>
+        <th class="col-cvss">CVSS</th>
+        <th class="col-risk">Risk</th>
+        <th class="col-signals">Signals</th>
+        <th class="col-owner">Owner / status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in vuln_findings %}
+      <tr>
+        <td class="col-num">{{ f.idx }}</td>
+        <td class="col-sev"><span class="chip chip-{{ f.severity }}">{{ f.severity_label }}</span></td>
+        <td class="col-conf"><span class="chip chip-{{ f.confidence }}">{{ f.confidence_label }}</span></td>
+        <td>
+          <a class="table-link" href="#finding-{{ f.id }}">{{ f.name }}</a>
+          {% if f.cve != "—" or f.cwe != "—" %}
+          <span class="ident-line">{% if f.cve != "—" %}{{ f.cve }}{% endif %}{% if f.cve != "—" and f.cwe != "—" %} · {% endif %}{% if f.cwe != "—" %}{{ f.cwe }}{% endif %}</span>
+          {% endif %}
+        </td>
+        <td class="asset-cell"><span class="asset-host">{{ f.host }}</span>{% if f.port %}<span class="asset-port">:{{ f.port }}</span>{% endif %}</td>
+        <td class="col-cvss">{{ f.cvss_display }}</td>
+        <td class="col-risk"><span class="risk risk-{{ f.risk_tone }}">{{ f.risk_display }}</span></td>
+        <td class="col-signals">
+          {% if f.kev %}<span class="badge badge-kev">KEV</span>{% endif %}
+          {% if f.epss_pct is not none %}<span class="badge badge-epss">{{ f.epss_display }}</span>{% endif %}
+          {% if not f.kev and f.epss_pct is none %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td class="col-owner">{{ f.owner }}<span class="state state-{{ f.status|replace('_','-') }}">{{ f.status_label }}</span>{% if f.due_state == "overdue" %}<span class="due due-overdue">Overdue {{ f.due_display }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif total > 0 %}
+  <div class="empty-panel">
+    <div class="empty-title">No assessed vulnerabilities</div>
+    <p>The scan recorded informational observations only. They are not treated as
+      vulnerabilities and are documented in Appendix A with their evidence.</p>
+  </div>
+  {% else %}
+  <div class="empty-panel">
+    <div class="empty-title">No findings to report</div>
+    <p>All configured checks completed without recording a finding. The tool run log in
+      Appendix C documents what was executed and its exit status so coverage can be reviewed.
+      This result cannot verify the absence of vulnerabilities outside the tested checks.</p>
+  </div>
+  {% endif %}
+
+  {% if observation_total %}
+  <div class="observation-callout">
+    <span class="observation-callout-count">{{ observation_total }}</span>
+    <div>
+      <strong>Observations &amp; informational items</strong>
+      <p>{{ observation_total }} recorded {{ "item is" if observation_total == 1 else "items are" }}
+        excluded from this vulnerability overview and listed in
+        <a href="#observations">Appendix A</a>. They do not affect the risk score.</p>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<!-- ======================================================================= DETAIL -->
+<section class="section" id="findings">
+  <div class="section-head">
+    <span class="section-num">06</span>
+    <div class="section-head-text">
+      <h2>Detailed findings</h2>
+      <p class="section-sub">Evidence, impact, ownership and remediation for each assessed vulnerability.</p>
+    </div>
+  </div>
+
+  {% if detailed_findings %}
+  {% for f in detailed_findings %}
+  <article class="finding sev-{{ f.severity }}" id="finding-{{ f.id }}">
+    <header class="finding-head">
+      <span class="finding-index">F-{{ "%02d"|format(f.idx) }}</span>
+      <div class="finding-title-wrap">
+        <div class="finding-chips">
+          <span class="chip chip-{{ f.severity }}">{{ f.severity_label }}</span>
+          <span class="chip chip-{{ f.confidence }}">{{ f.confidence_label }}</span>
+          <span class="chip chip-ghost">CVSS {{ f.cvss_display }}</span>
+          {% if f.kev %}<span class="badge badge-kev">KEV</span>{% endif %}
+          {% if f.epss_pct is not none %}<span class="badge badge-epss">EPSS {{ f.epss_display }}</span>{% endif %}
+          {% if f.eol %}<span class="badge badge-eol">End of life</span>{% endif %}
+        </div>
+        <h3 class="finding-title">{{ f.name }}</h3>
+      </div>
+      <span class="finding-risk risk-{{ f.risk_tone }}"><span>{{ f.risk_display }}</span><small>risk</small></span>
+    </header>
+
+    <div class="finding-meta">
+      <div class="fm"><span class="fm-label">Severity</span><span class="fm-value">{{ f.severity_label }}</span></div>
+      <div class="fm"><span class="fm-label">Confidence</span><span class="fm-value fm-confidence">{{ f.confidence_label }}</span></div>
+      <div class="fm"><span class="fm-label">Risk score</span><span class="fm-value">{{ f.risk_display }}</span></div>
+      <div class="fm"><span class="fm-label">CVSS vector</span><span class="fm-value mono-sm fm-vector">{{ f.cvss_vector }}</span></div>
+      <div class="fm"><span class="fm-label">CVE</span><span class="fm-value">{{ f.cve }}</span></div>
+      <div class="fm"><span class="fm-label">CWE / OWASP</span><span class="fm-value">{{ f.cwe }}{% if f.cwe != "—" and f.owasp != "—" %} · {% endif %}{{ f.owasp }}</span></div>
+      <div class="fm"><span class="fm-label">Status</span><span class="fm-value">{{ f.status_label }}</span></div>
+      <div class="fm"><span class="fm-label">Owner</span><span class="fm-value">{{ f.owner }}</span></div>
+      <div class="fm"><span class="fm-label">Due date</span><span class="fm-value">{% if f.due_state == "overdue" %}<span class="due due-overdue">{{ f.due_display }}</span>{% else %}{{ f.due_display }}{% endif %}</span></div>
+      <div class="fm"><span class="fm-label">Patch state</span><span class="fm-value"><span class="patch {{ 'patch-' ~ (f.patch_status|replace('_','-')) if f.patch_status else 'patch-recorded' }}">{{ f.patch_label }}</span></span></div>
+      <div class="fm"><span class="fm-label">Fixed version</span><span class="fm-value mono-sm">{{ f.fixed_version }}</span></div>
+      <div class="fm"><span class="fm-label">Detected by</span><span class="fm-value">{{ f.tool }}</span></div>
+    </div>
+
+    <div class="finding-asset">
+      <span class="fa-label">Affected asset</span>
+      <span class="fa-value">{{ f.asset }}</span>
+      {% if f.service %}<span class="fa-sep">·</span><span>{{ f.service }}</span>{% endif %}
+      {% if f.target != f.host %}<span class="fa-sep">·</span><span class="muted">scope entry {{ f.target }}</span>{% endif %}
+      {% if f.template_id %}<span class="fa-sep">·</span><span class="muted">{{ f.template_id }}</span>{% endif %}
+      {% if f.kev %}<span class="fa-sep">·</span><span class="badge badge-kev">CISA KEV</span>{% endif %}
+    </div>
+
+    <div class="finding-body">
+      <h4>Description</h4>
+      {% if f.description %}
+      <p class="para">{{ f.description }}</p>
+      {% else %}
+      <p class="muted">No description was supplied by the detecting tool.</p>
+      {% endif %}
+
+      <h4>Evidence</h4>
+      {% if f.evidence %}
+      <pre class="evidence">{{ f.evidence }}</pre>
+      {% else %}
+      <p class="muted">No evidence was captured for this finding.</p>
+      {% endif %}
+
+      <h4>Remediation</h4>
+      {% if f.remediation %}
+      <p class="para">{{ f.remediation }}</p>
+      {% else %}
+      <p class="muted">No remediation guidance was supplied; review the references and the
+        vendor advisory for this weakness.</p>
+      {% endif %}
+
+      {% if f.refs %}
+      <h4>References</h4>
+      <ul class="refs">
+        {% for ref in f.refs %}<li>{{ ref }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+
+      <div class="finding-foot">
+        <span>First seen {{ f.first_seen }}</span>
+        <span>Last seen {{ f.last_seen }}</span>
+        <span>{{ f.scan_count }} scan{{ "" if f.scan_count == 1 else "s" }}{% if f.is_new %} · new{% endif %}</span>
+        <span>Fingerprint {{ f.fingerprint or "—" }}</span>
+        <span>{{ f.phase }}</span>
+      </div>
+    </div>
+  </article>
+  {% endfor %}
+  {% if additional_findings %}
+  <div class="additional-block">
+    <h3 class="sub-title">Additional findings (compact register)</h3>
+    <p class="section-sub">The remaining {{ additional_findings|length }} assessed vulnerabilities are listed here;
+      full evidence is available in the CSV export and the scan workspace.</p>
+    <table class="data-table compact">
+      <thead><tr><th>#</th><th>Severity</th><th>Finding</th><th>Asset</th><th>CVE</th><th>CVSS</th><th>Confidence</th></tr></thead>
+      <tbody>
+      {% for f in additional_findings %}
+        <tr>
+          <td>F-{{ "%02d"|format(f.idx) }}</td>
+          <td><span class="chip chip-{{ f.severity }}">{{ f.severity_label }}</span></td>
+          <td>{{ f.name }}</td>
+          <td class="mono">{{ f.asset }}</td>
+          <td class="mono">{{ f.cve or "—" }}</td>
+          <td>{{ f.cvss_display }}</td>
+          <td><span class="chip chip-{{ f.confidence }}">{{ f.confidence_label }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% elif total > 0 %}
+  <div class="empty-panel">
+    <div class="empty-title">No detailed findings</div>
+    <p>Only informational observations were recorded. Their details and evidence are held in
+      Appendix A so that observations are not presented as vulnerabilities.</p>
+  </div>
+  {% else %}
+  <div class="empty-panel">
+    <div class="empty-title">No detailed findings</div>
+    <p>The assessment completed without recording a finding. Review the tool run log and
+      coverage in Appendix C and the limitations in Section 02 before treating this as a clean
+      result.</p>
+  </div>
+  {% endif %}
+</section>
+
+<!-- ======================================================================= APPENDIX -->
+<section class="section" id="appendix">
+  <div class="section-head">
+    <span class="section-num">07</span>
+    <div class="section-head-text">
+      <h2>Appendices</h2>
+      <p class="section-sub">Observations, false-positive triage, execution log, scope inventory and reference material.</p>
+    </div>
+  </div>
+
+  <nav class="appendix-index" aria-label="Appendices">
+    <a href="#observations">A · Observations</a>
+    <a href="#false-positives">B · False-positive triage</a>
+    <a href="#tool-log">C · Tool run log</a>
+    <a href="#targets">D · Target inventory</a>
+    <a href="#schedules">E · Assessment cadence</a>
+    <a href="#metadata">F · Report metadata</a>
+    <a href="#glossary">G · Glossary</a>
+  </nav>
+
+  <h3 class="block-title" id="observations">A. Observations &amp; informational items</h3>
+  <p class="lead-sm">These items were recorded for context but are not assessed as
+    vulnerabilities. They carry <span class="chip chip-informational">Informational</span>
+    confidence, contribute zero to the exposure score and are excluded from the severity
+    distribution and key findings table.</p>
+  {% if observations %}
+  {% for f in observations %}
+  <article class="observation" id="observation-{{ f.id }}">
+    <header class="observation-head">
+      <span class="observation-index">O-{{ "%02d"|format(loop.index) }}</span>
+      <div class="observation-title-wrap">
+        <div class="finding-chips">
+          <span class="chip chip-{{ f.severity }}">{{ f.severity_label }}</span>
+          <span class="chip chip-informational">Informational</span>
+          {% if f.cve != "—" %}<span class="chip chip-ghost">{{ f.cve }}</span>{% endif %}
+        </div>
+        <h3 class="observation-title">{{ f.name }}</h3>
+      </div>
+    </header>
+    <div class="observation-meta">
+      <span><span class="om-label">Asset</span><span class="om-value">{{ f.asset }}</span></span>
+      <span><span class="om-label">Detected by</span><span class="om-value">{{ f.tool }}</span></span>
+      <span><span class="om-label">Phase</span><span class="om-value">{{ f.phase }}</span></span>
+      <span><span class="om-label">Recorded</span><span class="om-value">{{ f.created_at }}</span></span>
+    </div>
+    <div class="observation-body">
+      {% if f.description %}<p class="para">{{ f.description }}</p>
+      {% else %}<p class="muted">No description was supplied by the detecting tool.</p>{% endif %}
+      {% if f.evidence %}<pre class="evidence observation-evidence">{{ f.evidence }}</pre>{% endif %}
+      {% if f.remediation %}<p class="para observation-remediation"><strong>Suggested follow-up:</strong> {{ f.remediation }}</p>{% endif %}
+      {% if f.refs %}
+      <ul class="refs">
+        {% for ref in f.refs %}<li>{{ ref }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+  {% else %}
+  <div class="empty-panel compact">No informational observations were recorded for this scan.</div>
+  {% endif %}
+
+  <h3 class="block-title" id="false-positives">B. False-positive triage</h3>
+  {% if false_positive_total %}
+  <p class="lead-sm">{{ false_positive_total }} {{ "finding was" if false_positive_total == 1 else "findings were" }}
+    triaged as false positive during manual review. {{ "It is" if false_positive_total == 1 else "They are" }}
+    retained in the CSV export with <code>status=false_positive</code> but excluded from every
+    executive count, severity distribution, key-findings table, detailed finding and risk score
+    in this report. Triage evidence is reproduced below so the decision can be re-checked.</p>
+  <p class="chart-note fp-note">The table groups identical results by finding pattern,
+    asset and tool so identical tool noise is not repeated line by line. Every individual
+    result remains in the CSV export with <code>status=false_positive</code>.</p>
+  <table class="data-table fp-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th>
+        <th class="col-sev">Severity</th>
+        <th>Finding pattern</th>
+        <th class="col-asset">Asset</th>
+        <th class="col-tool">Tool</th>
+        <th>Triage evidence</th>
+        <th class="col-results">Results</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in false_positive_groups %}
+      <tr>
+        <td class="col-num">{{ f.idx }}</td>
+        <td class="col-sev"><span class="chip chip-{{ f.severity }}">{{ f.severity_label }}</span><span class="asset-sub">{{ f.confidence_label }}</span></td>
+        <td>{{ f.name }}{% if f.sample %}<span class="asset-sub">e.g. {{ f.sample }}</span>{% endif %}</td>
+        <td class="asset-cell"><span class="asset-host">{{ f.host }}</span>{% if f.port %}<span class="asset-port">:{{ f.port }}</span>{% endif %}</td>
+        <td class="col-tool">{{ f.tool }}</td>
+        <td class="evidence-cell">{{ f.reason or f.evidence or "—" }}</td>
+        <td class="col-results"><span class="state state-false-positive">{{ f.count }}× rejected</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-panel compact">No findings were triaged as false positive for this scan.
+    Tool results were retained as recorded.</div>
+  {% endif %}
+
+  <h3 class="block-title" id="tool-log">C. Tool run log</h3>
+  {% if steps %}
+  <table class="data-table log-table">
+    <thead>
+      <tr>
+        <th class="col-num">#</th>
+        <th>Tool / command</th>
+        <th class="col-phase">Phase</th>
+        <th class="col-state">Status</th>
+        <th class="col-exit">Exit</th>
+        <th class="col-dur">Duration</th>
+        <th class="col-found">Findings</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in steps %}
+      <tr>
+        <td class="col-num">{{ s.idx }}</td>
+        <td>
+          <span class="log-tool">{{ s.tool or s.name }}</span>
+          {% if s.command %}<code class="cmd">{{ s.command }}</code>{% endif %}
+          {% if s.coverage %}<span class="log-coverage">Coverage: {{ s.coverage }}</span>{% endif %}
+          {% if s.error %}<span class="log-error">{{ s.error }}</span>{% endif %}
+        </td>
+        <td class="col-phase">{{ s.phase }}</td>
+        <td class="col-state"><span class="state state-{{ s.status }}">{{ s.status_label }}</span></td>
+        <td class="col-exit">{{ s.exit_code if s.exit_code is not none else "—" }}</td>
+        <td class="col-dur">{{ s.duration }}</td>
+        <td class="col-found">{{ s.findings_count }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-panel compact">No tool runs were recorded for this scan.</div>
+  {% endif %}
+
+  <h3 class="block-title" id="targets">D. Target inventory</h3>
+  {% if targets %}
+  <table class="data-table inventory-table">
+    <thead>
+      <tr><th class="col-num">#</th><th class="col-kind">Kind</th><th>Asset</th><th>Label</th><th>Tags</th></tr>
+    </thead>
+    <tbody>
+      {% for t in targets %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td class="col-kind">{{ t.kind_label }}</td>
+        <td class="mono-sm">{{ t.value }}</td>
+        <td>{{ t.label or "—" }}</td>
+        <td class="muted">{{ t.tags|join(", ") if t.tags else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-panel compact">No targets were recorded for this scan.</div>
+  {% endif %}
+
+  <h3 class="block-title" id="schedules">E. Assessment cadence</h3>
+  {% if schedules %}
+  <table class="data-table schedule-table">
+    <thead>
+      <tr><th>Schedule</th><th class="col-phase">Profile</th><th class="col-found">Interval (h)</th><th class="col-state">Enabled</th><th>Last run</th><th>Next run</th></tr>
+    </thead>
+    <tbody>
+      {% for s in schedules %}
+      <tr>
+        <td>{{ s.name }}</td>
+        <td class="col-phase">{{ s.profile|capitalize }}</td>
+        <td class="col-found">{{ s.interval_hours }}</td>
+        <td class="col-state"><span class="state {{ 'state-ok' if s.enabled else 'state-empty' }}">{{ "Enabled" if s.enabled else "Disabled" }}</span></td>
+        <td>{{ s.last_run_at }}</td>
+        <td>{{ s.next_run_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="chart-note">Recurring schedules are shown for context. This report covers only the
+    assessment window stated on the cover; later runs produce their own reports.</p>
+  {% else %}
+  <div class="empty-panel compact">No recurring schedule is configured for this project, so the
+    assessment is a point-in-time baseline rather than a continuous cadence.</div>
+  {% endif %}
+
+  <h3 class="block-title" id="metadata">F. Report metadata</h3>
+  <table class="data-table meta-table">
+    <tbody>
+      <tr><th>Report ID</th><td class="mono-sm">{{ report.id }}</td></tr>
+      <tr><th>Scan ID</th><td class="mono-sm">{{ scan.id }}</td></tr>
+      <tr><th>Project</th><td>{{ project.name }}{% if project.client %} · {{ project.client }}{% endif %}</td></tr>
+      <tr><th>Generated</th><td>{{ report.generated_display }}</td></tr>
+      <tr><th>Assessment window</th><td>{{ scan.date_range }}</td></tr>
+      <tr><th>Findings</th><td>{{ total }} recorded · {{ assessed_total }} assessed · {{ observation_total }} observations{% if false_positive_total %} · {{ false_positive_total }} false positive{% endif %}</td></tr>
+      <tr><th>Patching</th><td>{{ patch_total }} missing patch · {{ eol_total }} end-of-life · {{ kev_count }} KEV</td></tr>
+      <tr><th>Assets</th><td>{{ asset_total }} inventoried · {{ authenticated_assets }} credentialed</td></tr>
+      <tr><th>Engine</th><td>Assay v{{ report.version }} · {{ scope.profile_label }} profile</td></tr>
+      <tr><th>Classification</th><td>{{ report.classification }}</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="block-title" id="glossary">G. Glossary</h3>
+  <table class="data-table glossary-table">
+    <tbody>
+      {% for g in glossary %}
+      <tr><th>{{ g.term }}</th><td>{{ g.definition }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="disclaimer">
+    <strong>Disclaimer.</strong> This report was generated automatically by Assay from tool
+    output captured during the assessment window. Findings are indicators of technical risk,
+    not proof of business impact. Confidence ratings describe the strength of the supporting
+    evidence, not the business criticality of the affected asset. Patch and end-of-life
+    statements are point-in-time and may not reflect changes made after the scan. Recipients
+    should validate results, apply remediation in a controlled change process and re-test after
+    changes are deployed. This document is classified CONFIDENTIAL and is intended solely for
+    the named client and authorized recipients.
+  </div>
+</section>
+
+</body>
+</html>

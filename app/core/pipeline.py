@@ -1,0 +1,690 @@
+"""PTES-style scan orchestration.
+
+Phases: pre-engagement (scope) -> discovery -> enumeration -> vulnerability
+analysis -> verification/exploitation -> reporting.
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+import traceback
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .. import config, db
+from . import delta, runtime
+from .scanning import (CONFIDENCES, cancel_event, confidence_counts,
+                       discovered_paths_count, load_scan_targets, severity_counts)
+from .targets import build_urls, parse_target
+from .urlutils import dedupe_urls
+from .tools.base import ToolContext, ToolTarget, make_finding, normalize_severity
+from .tools.registry import get_tool
+
+PHASE_ORDER = {key: idx for idx, (key, _) in enumerate(config.PHASES)}
+PROFILE_TOOL_TIMEOUT = {"quick": 240, "standard": 720, "deep": 1800, "custom": 900}
+TOOL_ORDER = {
+    "subfinder": 10, "amass": 12, "dnsx": 20, "naabu": 30,
+    "nmap": 40, "nmap_vuln": 45, "whatweb": 50, "ffuf": 55,
+    "zap": 60, "nuclei": 65, "nikto": 68, "param_fuzz": 70,
+    "wapiti": 75, "searchsploit": 80, "sqlmap": 90, "hydra": 100,
+}
+
+
+class StepLogger:
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = path.open("a", encoding="utf-8", errors="replace")
+        self.size = path.stat().st_size if path.exists() else 0
+        self.capped = False
+
+    def write(self, message: str) -> None:
+        if self.capped:
+            return
+        line = f"[{time.strftime('%H:%M:%S')}] {message}\n"
+        try:
+            self.handle.write(line)
+            self.handle.flush()
+            self.size += len(line)
+            if self.size > 8_000_000:
+                self.handle.write("... log truncated ...\n")
+                self.capped = True
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        try:
+            self.handle.close()
+        except Exception:
+            pass
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:20]
+
+
+def _fingerprint(finding: dict) -> str:
+    if finding.get("fingerprint"):
+        return finding["fingerprint"][:120]
+    raw = "|".join([
+        finding.get("tool", ""), finding.get("name", ""), finding.get("host", ""),
+        str(finding.get("port") or ""), finding.get("template_id", ""),
+        finding.get("cve", ""),
+    ])
+    return _sha(raw)
+
+
+def _load_targets(scan_id: str, max_hosts: int) -> tuple[list[ToolTarget], list[str], int]:
+    records = load_scan_targets(scan_id)
+    targets: list[ToolTarget] = []
+    skipped: list[str] = []
+    seen: set[str] = set()
+    expanded_count = 0
+    for rec in records:
+        parsed = parse_target(rec["value"], max_hosts)
+        if not parsed.valid:
+            skipped.append(f"{rec['value']}: {parsed.error}")
+            continue
+        if parsed.kind in {"cidr", "range"}:
+            for host in parsed.hosts:
+                expanded_count += 1
+                if host in seen or len(targets) >= max_hosts:
+                    continue
+                seen.add(host)
+                targets.append(ToolTarget(host=host, kind="ip", label=rec.get("label") or ""))
+        elif parsed.kind == "url":
+            key = parsed.url or parsed.host
+            if key in seen:
+                continue
+            seen.add(key)
+            targets.append(ToolTarget(host=parsed.host, kind="url", url=parsed.url,
+                                      port=parsed.port, scheme=parsed.scheme,
+                                      label=rec.get("label") or ""))
+        else:
+            if parsed.host in seen:
+                continue
+            seen.add(parsed.host)
+            targets.append(ToolTarget(host=parsed.host, kind=parsed.kind,
+                                      label=rec.get("label") or ""))
+    return targets, skipped, expanded_count
+
+
+def _canonical_web_urls(urls: list[str]) -> list[str]:
+    """Canonicalize + dedupe shared URLs, keeping only http(s) schemes.
+
+    Collapses `host` and `host:443` (see docs/FALSE-POSITIVE-REVIEW.md) without
+    changing target expansion semantics.
+    """
+    clean: list[str] = []
+    for url in urls or []:
+        text = str(url or "").strip()
+        if not text:
+            continue
+        try:
+            scheme = urlsplit(text).scheme.lower()
+        except ValueError:
+            continue
+        if scheme in {"http", "https"}:
+            clean.append(text)
+    return dedupe_urls(clean)
+
+
+def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger,
+                    should_cancel=None) -> list[str]:
+    """Best-effort liveness probe from the Assay host (not the scan container)."""
+    candidates: list[str] = []
+    for target in targets:
+        if target.url:
+            candidates.append(target.url)
+        elif target.kind == "domain" and not target.url:
+            candidates.extend([f"https://{target.host}/", f"http://{target.host}/"])
+    candidates = _canonical_web_urls(candidates)[:200]
+    if not candidates:
+        return []
+    urls: list[str] = []
+    try:
+        import httpx
+        headers = {"User-Agent": options.get("user_agent", "Assay/1.0")}
+        with httpx.Client(verify=False, follow_redirects=True, timeout=6.0,
+                          headers=headers) as client:
+            for url in candidates:
+                if should_cancel and should_cancel():
+                    logger.write("web probe cancelled")
+                    break
+                try:
+                    resp = client.get(url)
+                    final = str(resp.url)
+                    urls.append(final)
+                    logger.write(f"web probe: {url} -> {resp.status_code} {final}")
+                except Exception as exc:
+                    logger.write(f"web probe: {url} unreachable ({type(exc).__name__})")
+    except ImportError:  # pragma: no cover
+        logger.write("httpx not installed; skipping active web probe")
+        urls = candidates[:50]
+    except Exception as exc:  # pragma: no cover
+        logger.write(f"web probe failed: {exc}")
+    if not urls:
+        for target in targets:
+            if target.kind == "domain":
+                urls.extend([f"https://{target.host}/", f"http://{target.host}/"])
+    return _canonical_web_urls(urls)
+
+
+def _prepare_steps(scan_id: str, tools: list[str]) -> list[dict]:
+    order = sorted(tools, key=lambda t: (PHASE_ORDER.get(
+        (get_tool(t).phase if get_tool(t) else "vulnerability-analysis"), 9),
+        TOOL_ORDER.get(t, 500), t))
+    steps = [{
+        "id": db.uid("stp_"), "scan_id": scan_id, "key": "scope", "phase": "pre-engagement",
+        "tool": "assay", "name": "Scope validation & target expansion", "ord": 0,
+        "status": "pending", "summary": db.dumps({}),
+    }]
+    for idx, tool_name in enumerate(order, start=1):
+        tool = get_tool(tool_name)
+        steps.append({
+            "id": db.uid("stp_"), "scan_id": scan_id, "key": tool_name,
+            "phase": tool.phase if tool else "vulnerability-analysis", "tool": tool_name,
+            "name": tool.label if tool else tool_name, "ord": idx,
+            "status": "pending", "summary": db.dumps({}),
+        })
+    steps.append({
+        "id": db.uid("stp_"), "scan_id": scan_id, "key": "report", "phase": "reporting",
+        "tool": "assay", "name": "Generate HTML & CSV reports", "ord": len(steps),
+        "status": "pending", "summary": db.dumps({}),
+    })
+    for step in steps:
+        db.insert("scan_steps", {
+            **step, "started_at": None, "finished_at": None, "exit_code": None,
+            "command": "", "output_file": "", "findings_count": 0, "error": "",
+        })
+    return steps
+
+
+def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
+                      existing: set[str], logger: StepLogger,
+                      history: dict | None = None) -> int:
+    """Persist normalized findings, carrying v3 lifecycle/risk columns.
+
+    ``history`` maps fingerprint -> {first_seen, scan_count} from the previous
+    completed scan of the project and drives is_new/scan_count/first_seen.
+    """
+    inserted = 0
+    now = db.now()
+    history = history if history is not None else {}
+    try:
+        from .finding_content import enrich_finding
+    except Exception:
+        enrich_finding = None
+    for raw in findings or []:
+        try:
+            finding = dict(raw)
+            try:
+                from .classification import classify
+                finding = classify(finding)
+            except Exception:
+                pass
+            if enrich_finding is not None:
+                finding = enrich_finding(finding)
+            finding["severity"] = normalize_severity(finding.get("severity"))
+            fingerprint = _fingerprint(finding)
+            if fingerprint in existing:
+                continue
+            existing.add(fingerprint)
+            host = (finding.get("host") or finding.get("target") or "")[:300]
+            previous = history.get(fingerprint) or {}
+            if previous:
+                is_new = 0
+                scan_count = int(previous.get("scan_count") or 0) + 1
+                first_seen = previous.get("first_seen") or now
+            else:
+                is_new = 1
+                scan_count = 1
+                first_seen = now
+            history[fingerprint] = {"first_seen": first_seen, "scan_count": scan_count}
+            row = {
+                "id": db.uid("fnd_"), "scan_id": scan_id, "project_id": project_id,
+                "target": (finding.get("target") or host)[:300], "host": host,
+                "port": int(finding["port"]) if str(finding.get("port") or "").isdigit() else None,
+                "service": (finding.get("service") or "")[:120], "tool": finding.get("tool") or "",
+                "phase": finding.get("phase") or "", "template_id": (finding.get("template_id") or "")[:160],
+                "name": (finding.get("name") or "Unnamed finding")[:300],
+                "severity": finding["severity"],
+                "cvss": _float_or_none(finding.get("cvss")),
+                "cve": (finding.get("cve") or "")[:120], "cwe": (finding.get("cwe") or "")[:120],
+                "owasp": (finding.get("owasp") or "")[:120],
+                "description": (finding.get("description") or "")[:8000],
+                "evidence": (finding.get("evidence") or "")[:8000],
+                "remediation": (finding.get("remediation") or "")[:4000],
+                "refs": db.dumps(finding.get("refs") or []), "status": "open",
+                "fingerprint": fingerprint, "confidence": finding.get("confidence") or "likely",
+                "created_at": now,
+                # ---- v3 columns supplied by nmap / ssh_inventory / assets ----
+                "asset_id": str(finding.get("asset_id") or "")[:80],
+                "cvss_vector": str(finding.get("cvss_vector") or "")[:200],
+                "fixed_version": str(finding.get("fixed_version") or "")[:160],
+                "patch_status": str(finding.get("patch_status") or "")[:80],
+                "eol": 1 if finding.get("eol") else 0,
+                "kev": 1 if finding.get("kev") else 0,
+                "epss": _bounded(finding.get("epss"), 0.0, 1.0),
+                "risk_score": _bounded(finding.get("risk_score"), 0.0, 100.0),
+                "first_seen": first_seen, "last_seen": now,
+                "scan_count": scan_count, "is_new": is_new,
+            }
+            db.insert("findings", row)
+            inserted += 1
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.write(f"failed to persist finding: {exc}")
+    return inserted
+
+
+def _bounded(value, low: float, high: float) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return max(low, min(high, number))
+
+
+def _float_or_none(value) -> float | None:
+    try:
+        num = float(value)
+        return max(0.0, min(10.0, num))
+    except (TypeError, ValueError):
+        return None
+
+
+def _existing_fingerprints(scan_id: str) -> set[str]:
+    rows = db.query("SELECT fingerprint FROM findings WHERE scan_id = ?", (scan_id,))
+    return {r["fingerprint"] for r in rows if r["fingerprint"]}
+
+
+def _step_summaries(scan_id: str) -> list[dict]:
+    summaries: list[dict] = []
+    for row in db.query("SELECT summary FROM scan_steps WHERE scan_id = ? ORDER BY ord",
+                        (scan_id,)):
+        summary = db.loads(row.get("summary"), {})
+        if isinstance(summary, dict) and summary:
+            summaries.append(summary)
+    return summaries
+
+
+def _observed_asset_hosts(scan_id: str, shared: dict,
+                          summaries: list[dict]) -> set[str]:
+    """Distinct hosts observed by the scan (tool summaries, services, findings)."""
+    hosts: set[str] = set()
+    for record in shared.get("assets") or []:
+        if isinstance(record, dict) and (record.get("host") or record.get("ip")):
+            hosts.add(str(record.get("host") or record.get("ip")).strip().lower())
+    for summary in summaries:
+        for record in summary.get("assets") or []:
+            if isinstance(record, dict) and record.get("host"):
+                hosts.add(str(record["host"]).strip().lower())
+        for key in ("hosts", "targets"):
+            values = summary.get(key)
+            if isinstance(values, (list, tuple)):
+                for value in values:
+                    if isinstance(value, str) and value.strip():
+                        hosts.add(value.strip().lower())
+    for service in shared.get("services") or []:
+        if isinstance(service, dict) and service.get("host"):
+            hosts.add(str(service["host"]).strip().lower())
+    for row in db.query("SELECT DISTINCT host FROM findings WHERE scan_id = ?", (scan_id,)):
+        if row.get("host"):
+            hosts.add(str(row["host"]).strip().lower())
+    hosts.discard("")
+    return hosts
+
+
+def _run_integrations(scan_id: str, project_id: str, shared: dict,
+                      summaries: list[dict], logger: StepLogger) -> dict:
+    """Asset inventory ingest + intel enrichment, both optional and non-fatal.
+
+    ``app.core.assets`` and ``app.core.intel`` are owned by the infra agent and
+    may be absent (ImportError) or broken; a scan must still finish.
+    """
+    result: dict = {"assets": None, "intel": None, "errors": []}
+    try:
+        from .assets import ingest_scan_assets
+    except ImportError:
+        logger.write("assets module not installed; skipping inventory ingest")
+    else:
+        try:
+            result["assets"] = ingest_scan_assets(project_id, scan_id, shared, summaries)
+            logger.write("asset inventory ingested")
+        except Exception as exc:  # noqa: BLE001 - integrations must not fail scans
+            result["errors"].append(f"assets: {exc}")
+            logger.write(f"asset ingest failed: {exc}")
+    try:
+        from .intel import enrich_scan
+    except ImportError:
+        logger.write("intel module not installed; skipping KEV/EPSS enrichment")
+    else:
+        try:
+            result["intel"] = enrich_scan(scan_id)
+            logger.write("intel enrichment completed")
+        except Exception as exc:  # noqa: BLE001
+            result["errors"].append(f"intel: {exc}")
+            logger.write(f"intel enrichment failed: {exc}")
+    return result
+
+
+def _update_progress(scan_id: str, steps: list[dict]) -> None:
+    done = sum(1 for s in steps if s["status"] in {"completed", "failed", "skipped"})
+    total = max(1, len(steps))
+    progress = int(min(99, round(done / total * 100)))
+    db.update("scans", scan_id, {"progress": progress})
+
+
+def execute_scan(scan_id: str) -> None:
+    scan = db.query_one("SELECT * FROM scans WHERE id = ?", (scan_id,))
+    if not scan:
+        return
+    project = db.query_one("SELECT * FROM projects WHERE id = ?", (scan["project_id"],))
+    if not project:
+        db.update("scans", scan_id, {"status": "failed", "error": "project removed",
+                                     "finished_at": db.now(), "progress": 100})
+        return
+    tools = db.loads(scan.get("enabled_tools"), [])
+    options = db.loads(scan.get("options"), {})
+    workroot = config.SCANS_DIR / scan_id
+    workroot.mkdir(parents=True, exist_ok=True)
+    existing = _existing_fingerprints(scan_id)
+    history = delta.persist_history(scan["project_id"], scan_id)["fingerprints"]
+    steps = [dict(s) for s in db.query(
+        "SELECT * FROM scan_steps WHERE scan_id = ? ORDER BY ord", (scan_id,))]
+    if not steps:
+        steps = _prepare_steps(scan_id, tools)
+        steps = [dict(s) for s in db.query(
+            "SELECT * FROM scan_steps WHERE scan_id = ? ORDER BY ord", (scan_id,))]
+
+    executor = runtime.get_executor()
+    started = time.monotonic()
+    deadline = started + int(options.get("scan_timeout", config.SCAN_TIMEOUT))
+    shared: dict = {"urls": [], "services": [], "technologies": [], "subdomains": []}
+    targets: list[ToolTarget] = []
+    cancel = cancel_event(scan_id)
+
+    db.update("scans", scan_id, {"status": "running", "started_at": db.now(),
+                                 "progress": 1, "error": None})
+    db.audit("scan.started", f"tools={','.join(tools)}", scan_id=scan_id,
+             project_id=scan["project_id"])
+
+    # Credentialed SSH: decrypt only for in-process tool injection. The secret
+    # stays in `options["_credential"]` (never persisted, logged or returned).
+    credential_id = str(options.get("credential_id") or "").strip()
+    credential_error = ""
+    if credential_id:
+        try:
+            from .credentials import get_scan_credential, mark_used
+
+            options["_credential"] = get_scan_credential(scan["project_id"], credential_id)
+            options["credential_id"] = credential_id
+            mark_used(credential_id, project_id=scan["project_id"], scan_id=scan_id)
+            db.audit("scan.credential_bound", f"credential_id={credential_id}",
+                     scan_id=scan_id, project_id=scan["project_id"])
+        except Exception as exc:  # CredentialError or storage failure
+            options.pop("_credential", None)
+            credential_error = f"{type(exc).__name__}: {exc}"[:300]
+            db.audit("scan.credential_failed",
+                     f"credential_id={credential_id} error={credential_error[:200]}",
+                     scan_id=scan_id, project_id=scan["project_id"])
+
+    tools_run = 0
+    tools_failed = 0
+    tools_skipped = 0
+    credential_skips = 0
+    cancelled = False
+    integration_result: dict = {}
+
+    def finish_step(step: dict, status: str, *, summary: dict | None = None,
+                    error: str = "", findings: int = 0, command: str = "",
+                    log: StepLogger | None = None) -> None:
+        step["status"] = status
+        db.update("scan_steps", step["id"], {
+            "status": status, "finished_at": db.now(),
+            "summary": db.dumps(summary or {}), "error": error[:2000],
+            "findings_count": findings, "command": command[:2000],
+            "output_file": str(log.path) if log else step.get("output_file") or "",
+        })
+        if log:
+            log.close()
+        _update_progress(scan_id, steps)
+
+    try:
+        # ------------------------------------------------------------ scope step
+        scope_step = steps[0]
+        scope_log = StepLogger(workroot / "00-scope.log")
+        db.update("scan_steps", scope_step["id"], {"status": "running", "started_at": db.now(),
+                                                   "output_file": str(scope_log.path)})
+        max_hosts = int(options.get("max_hosts", config.MAX_HOSTS))
+        targets, skipped_targets, expanded = _load_targets(scan_id, max_hosts)
+        scope_log.write(f"loaded {len(load_scan_targets(scan_id))} target spec(s), "
+                        f"expanded to {len(targets)} scannable host(s)")
+        for item in skipped_targets:
+            scope_log.write(f"skipped target: {item}")
+        if not targets:
+            finish_step(scope_step, "failed", error="no valid targets after expansion",
+                        log=scope_log)
+            raise RuntimeError("no valid targets after expansion")
+        shared["urls"] = _probe_web_urls(targets, options, scope_log, cancel.is_set)
+        if shared["urls"]:
+            scope_log.write(f"live web endpoints: {len(shared['urls'])}")
+        summary = {"target_specs": len(load_scan_targets(scan_id)), "hosts": len(targets),
+                   "expanded": expanded, "web_urls": len(shared["urls"]),
+                   "skipped": skipped_targets}
+        finish_step(scope_step, "completed", summary=summary, log=scope_log)
+
+        # Canonicalize once more before tools consume the shared URL list.
+        shared["urls"] = _canonical_web_urls(shared.get("urls") or [])
+        scope_log.write(f"canonical web endpoints: {len(shared['urls'])}")
+
+        # ------------------------------------------------------------ tool steps
+        for step in steps[1:-1]:
+            if cancel.is_set():
+                cancelled = True
+                finish_step(step, "skipped", error="cancelled")
+                continue
+            if time.monotonic() > deadline:
+                finish_step(step, "skipped", error="scan time budget exhausted")
+                tools_skipped += 1
+                continue
+            tool = get_tool(step["tool"])
+            tool_log = StepLogger(workroot / f"{step['ord']:02d}-{step['tool']}.log")
+            if tool is None:
+                finish_step(step, "skipped", error="adapter not found", log=tool_log)
+                tools_skipped += 1
+                continue
+            if step["tool"] == "ssh_inventory" and credential_id and "_credential" not in options:
+                tool_log.write(f"credential unavailable: {credential_error}")
+                finish_step(step, "skipped",
+                            error=f"credential unavailable: {credential_error}"[:500],
+                            summary={"available": True, "credential_error": credential_error},
+                            log=tool_log)
+                tools_skipped += 1
+                credential_skips += 1
+                continue
+            ok, detail = tool.preflight(executor)
+            if not ok:
+                finish_step(step, "skipped", error=f"tool unavailable: {detail}",
+                            summary={"available": False, "backend": detail}, log=tool_log)
+                tool_log.write(f"preflight failed: {detail}")
+                tools_skipped += 1
+                continue
+
+            db.update("scan_steps", step["id"], {"status": "running", "started_at": db.now(),
+                                                 "output_file": str(tool_log.path)})
+            tool_log.write(f"tool={tool.name} backend={detail} targets={len(targets)}")
+            merged_options = {**tool.default_options, **options}
+            profile_cap = PROFILE_TOOL_TIMEOUT.get(scan.get("profile") or "custom", 900)
+            try:
+                merged_options["tool_timeout"] = min(
+                    profile_cap, int(merged_options.get("tool_timeout") or profile_cap))
+            except (TypeError, ValueError):
+                merged_options["tool_timeout"] = profile_cap
+            ctx = ToolContext(
+                scan_id=scan_id, project_id=scan["project_id"], tool=tool.name,
+                binary=tool.binary, executor=executor, targets=targets,
+                workdir=workroot / f"{step['ord']:02d}-{tool.name}",
+                remote_dir=f"{executor.remote_tmp(scan_id)}/{tool.name}",
+                options=merged_options, profile=scan.get("profile") or "standard",
+                shared=shared, _log=lambda line: tool_log.write(line),
+                _cancel=cancel.is_set,
+            )
+            ctx.workdir.mkdir(parents=True, exist_ok=True)
+            tool_started = time.monotonic()
+            try:
+                outcome = tool.run(ctx)
+                duration = round(time.monotonic() - tool_started, 2)
+                inserted = _persist_findings(scan_id, scan["project_id"], outcome.findings,
+                                             existing, tool_log, history)
+                summary = {**(outcome.summary or {}), "findings": inserted,
+                           "findings_raw": len(outcome.findings or []), "duration_s": duration,
+                           "backend": detail, "targets": len(targets)}
+                command = " ; ".join(ctx.command_log[-4:]) if ctx.command_log else ""
+                if outcome.ok:
+                    finish_step(step, "completed", summary=summary, findings=inserted,
+                                command=command, log=tool_log)
+                    tools_run += 1
+                    tool_log.write(f"completed in {duration}s with {inserted} new finding(s)")
+                else:
+                    finish_step(step, "failed", summary=summary,
+                                error=outcome.error or "tool reported failure",
+                                findings=inserted, command=command, log=tool_log)
+                    tools_failed += 1
+                    tool_log.write(f"failed: {outcome.error}")
+            except Exception as exc:
+                duration = round(time.monotonic() - tool_started, 2)
+                tool_log.write(f"exception: {exc}\n{traceback.format_exc()[:4000]}")
+                finish_step(step, "failed", error=str(exc), summary={"duration_s": duration},
+                            command=" ; ".join(ctx.command_log[-4:]), log=tool_log)
+                tools_failed += 1
+
+        # ----------------------------------------------- inventory + intel step
+        # Ingest assets and enrich findings after every tool persisted results and
+        # before reports are built, so reports include OS/services/KEV/EPSS.
+        integration_log = StepLogger(workroot / "98-integrations.log")
+        integration_log.write("asset inventory + intel enrichment")
+        integration_result = _run_integrations(scan_id, scan["project_id"], shared,
+                                               _step_summaries(scan_id), integration_log)
+        integration_log.close()
+
+        # ----------------------------------------------------------- report step
+        report_step = steps[-1]
+        report_log = StepLogger(workroot / "99-report.log")
+        db.update("scan_steps", report_step["id"], {"status": "running", "started_at": db.now(),
+                                                    "output_file": str(report_log.path)})
+        report_summary: dict = {}
+        report_error = ""
+        produced: list[str] = []
+        try:
+            from .reports import generate_report
+            for fmt in ("html", "csv"):
+                try:
+                    record = generate_report(scan_id, fmt)
+                    produced.append(record.get("format", fmt))
+                    report_log.write(f"generated {fmt}: {record.get('path')}")
+                except Exception as exc:
+                    report_log.write(f"{fmt} report failed: {exc}")
+                    report_error = f"{fmt}: {exc}"
+        except Exception as exc:  # pragma: no cover
+            report_error = f"report engine unavailable: {exc}"
+            report_log.write(report_error)
+        report_summary = {"formats": produced, "count": len(produced)}
+        finish_step(report_step, "completed" if produced else "failed",
+                    summary=report_summary, error=report_error if not produced else "",
+                    log=report_log)
+
+    except Exception as exc:
+        db.update("scans", scan_id, {"error": str(exc)[:2000]})
+        for step in steps:
+            if step.get("status") in {"pending", "running"}:
+                try:
+                    db.update("scan_steps", step["id"], {
+                        "status": "skipped", "error": f"aborted: {exc}"[:1000],
+                        "finished_at": db.now()})
+                except Exception:
+                    pass
+    finally:
+        # ------------------------------------------------------------- finalize
+        counts = severity_counts([scan_id]).get(scan_id) or {s: 0 for s in config.SEVERITIES}
+        total_findings = sum(counts.values())
+        duration = round(time.monotonic() - started, 1)
+        if cancelled or cancel.is_set():
+            status = "cancelled"
+            error = "scan cancelled by operator"
+        elif tools_run == 0 and tools_failed == 0 and credential_skips:
+            # Credentialed tool skipped on purpose: the scan itself is not a
+            # failure, but it produced no authenticated coverage.
+            status = "partial"
+            error = "credentialed tool skipped: credential unavailable"
+        elif tools_run == 0 and tools_failed == 0:
+            status = "failed"
+            error = "no tools could run; check tool availability"
+        elif tools_failed > 0:
+            status = "partial"
+            error = f"{tools_failed} tool run(s) failed"
+        else:
+            status = "completed"
+            error = ""
+        confidence = (confidence_counts([scan_id]).get(scan_id)
+                      or {conf: 0 for conf in CONFIDENCES})
+        false_positive_row = db.query_one(
+            "SELECT COUNT(*) AS c FROM findings WHERE scan_id = ? AND status = 'false_positive'",
+            (scan_id,))
+        asset_hosts = _observed_asset_hosts(scan_id, shared, _step_summaries(scan_id))
+        # Status must be committed before the delta is computed: only a completed
+        # scan may turn a missing baseline finding into `resolved`.
+        db.update("scans", scan_id, {
+            "status": status, "progress": 100, "finished_at": db.now(),
+            "error": error[:2000],
+        })
+        try:
+            delta_counts = delta.counts(scan_id)
+        except Exception:  # pragma: no cover - delta must never fail finalize
+            delta_counts = {"new": 0, "recurring": 0, "resolved": 0,
+                            "untested": 0, "total": 0}
+        flag_row = db.query_one(
+            "SELECT SUM(kev) AS kev, SUM(eol) AS eol, "
+            "SUM(patch_status != '') AS patchable, "
+            "SUM(status = 'verified_fixed') AS verified_fixed, "
+            "COUNT(DISTINCT CASE WHEN asset_id != '' THEN asset_id END) AS asset_count "
+            "FROM findings WHERE scan_id = ?", (scan_id,)) or {}
+        authenticated = False
+        for row in db.query("SELECT summary FROM scan_steps WHERE scan_id = ? AND tool = 'ssh_inventory'",
+                            (scan_id,)):
+            if (db.loads(row.get("summary"), {}) or {}).get("authenticated"):
+                authenticated = True
+                break
+        stats = {
+            "findings": total_findings, "by_severity": counts,
+            "kev": int(flag_row.get("kev") or 0), "eol": int(flag_row.get("eol") or 0),
+            "patchable": int(flag_row.get("patchable") or 0),
+            "verified_fixed": int(flag_row.get("verified_fixed") or 0),
+            "authenticated": authenticated,
+            "authenticated_hosts": 1 if authenticated else 0,
+            "confidence": confidence,
+            "false_positive": int((false_positive_row or {}).get("c") or 0),
+            "asset_count": int(flag_row.get("asset_count") or len(asset_hosts)),
+            "delta": delta_counts,
+            "discovered_paths": discovered_paths_count(scan_id),
+            "hosts": len(targets),
+            "web_urls": len(shared.get("urls") or []),
+            "services": len(shared.get("services") or []),
+            "tools_run": tools_run, "tools_failed": tools_failed, "tools_skipped": tools_skipped,
+            "duration_s": duration,
+            "integrations": {"assets": integration_result.get("assets") is not None,
+                             "intel": integration_result.get("intel") is not None,
+                             "errors": integration_result.get("errors") or []},
+        }
+        db.update("scans", scan_id, {"stats": db.dumps(stats)})
+        db.audit(f"scan.{status}",
+                 f"findings={total_findings} run={tools_run} failed={tools_failed} "
+                 f"skipped={tools_skipped} assets={len(asset_hosts)} "
+                 f"new={delta_counts.get('new', 0)} resolved={delta_counts.get('resolved', 0)} "
+                 f"duration={duration}s",
+                 scan_id=scan_id, project_id=scan["project_id"])
+        try:
+            if executor.docker.running():
+                executor.docker.run(["rm", "-rf", executor.remote_tmp(scan_id)], timeout=30)
+        except Exception:
+            pass

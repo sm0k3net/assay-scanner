@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" args="nmap -oX - -sV -O --osscan-guess --script vulners" version="7.99">
+  <host>
+    <status state="up" reason="echo-reply"/>
+    <address addr="10.10.10.5" addrtype="ipv4"/>
+    <hostnames><hostname name="lab-web.internal" type="PTR"/></hostnames>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open"/>
+        <service name="ssh" product="OpenSSH" version="7.9p1" extrainfo="Ubuntu Linux; protocol 2.0">
+          <cpe>cpe:/a:openbsd:openssh:7.9p1</cpe>
+        </service>
+      </port>
+      <port protocol="tcp" portid="80">
+        <state state="open"/>
+        <service name="http" product="Apache httpd" version="2.2.34">
+          <cpe>cpe:/a:apache:http_server:2.2.34</cpe>
+        </service>
+        <script id="vulners" output="CVE-2021-41773 7.5 https://vulners.com/cve/CVE-2021-41773">
+          <table key="cpe:/a:apache:http_server:2.2.34">
+            <table key="CVE-2021-41773">
+              <elem key="cvss">7.5</elem>
+              <elem key="id">CVE-2021-41773</elem>
+              <elem key="type">cve</elem>
+              <elem key="cvss-vector">CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</elem>
+            </table>
+          </table>
+        </script>
+        <script id="http-vuln-cve2021-41773" output="VULNERABLE: Apache path traversal CVE-2021-41773"/>
+      </port>
+      <port protocol="tcp" portid="3306">
+        <state state="open"/>
+        <service name="mysql" product="MySQL" version="8.0.32"/>
+      </port>
+    </ports>
+    <os>
+      <osmatch name="Linux 4.15 - 5.8" accuracy="98">
+        <osclass type="general purpose" vendor="Linux" osfamily="Linux" osgen="5.X">
+          <cpe>cpe:/o:linux:linux_kernel:5</cpe>
+        </osclass>
+      </osmatch>
+      <osmatch name="Ubuntu 18.04" accuracy="95">
+        <osclass vendor="Canonical" osfamily="Linux" osgen="18.04"/>
+      </osmatch>
+    </os>
+  </host>
+  <host>
+    <status state="up" reason="echo-reply"/>
+    <address addr="10.10.10.6" addrtype="ipv4"/>
+    <hostnames><hostname name="lab-db.internal" type="PTR"/></hostnames>
+    <ports>
+      <port protocol="tcp" portid="445">
+        <state state="open"/>
+        <service name="microsoft-ds" product="Samba" version="4.11.6"/>
+      </port>
+    </ports>
+    <hostscript>
+      <script id="smb-vuln-ms17-010" output="VULNERABLE: Remote Code Execution in SMBv1 (MS17-010) CVE-2017-0143"/>
+    </hostscript>
+  </host>
+</nmaprun>

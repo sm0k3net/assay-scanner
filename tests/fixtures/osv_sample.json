@@ -1,0 +1,39 @@
+{
+  "vulns": [
+    {
+      "id": "CVE-2023-0286",
+      "aliases": ["GHSA-5r5r-6dww-x6jc", "CVE-2023-0286"],
+      "summary": "X.400 address type confusion in X.509 GeneralName",
+      "details": "There is a type confusion vulnerability relating to X.400 address processing inside an X.509 GeneralName.",
+      "severity": [
+        {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:H"}
+      ],
+      "affected": [
+        {
+          "package": {"name": "openssl", "ecosystem": "Debian:11"},
+          "ranges": [
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.1.1t-0+deb11u1"}]}
+          ]
+        }
+      ],
+      "references": [{"type": "ADVISORY", "url": "https://www.debian.org/security/2023/dsa-5346"}]
+    },
+    {
+      "id": "GHSA-xxxx-yyyy-zzzz",
+      "aliases": ["CVE-2023-0464"],
+      "summary": "Excessive Resource Usage Verifying X.509 Policy Constraints",
+      "severity": [],
+      "affected": [
+        {"package": {"name": "openssl", "ecosystem": "Debian:11"},
+         "ranges": [{"type": "ECOSYSTEM", "events": [{"fixed": "1.1.1t-0+deb11u1"}]}]}
+      ]
+    },
+    {
+      "id": "OSV-2020-111",
+      "aliases": [],
+      "summary": "Withdrawn advisory",
+      "withdrawn": "2021-01-01T00:00:00Z",
+      "affected": []
+    }
+  ]
+}

@@ -1,0 +1,1100 @@
+﻿"id","severity","confidence","cvss","cve","cwe","owasp","tool","phase","name","host","port","service","target","status","template_id","description","evidence","remediation","refs","fingerprint","created_at","owner","due_date","kev","epss","risk_score","cvss_vector","fixed_version","eol","patch_status","first_seen","last_seen","scan_count"
+"fnd_cdad45e7286fd677","critical","likely","9.8","CVE-2023-25690","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2023-25690","127.0.0.1","9090","http","127.0.0.1","open","CVE-2023-25690","The nmap 'vulners' NSE script matched CVE-2023-25690 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2023-25690 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 84.0% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2023-25690.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2023-25690 · CVSS 9.8
+Matched line: cve false CVE-2023-25690 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2023-25690","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2023-25690; https://osv.dev/list?q=CVE-2023-25690","nmap:vulners:127.0.0.1:9090:CVE-2023-25690","08 Dec 2026 11:19 UTC","","","0","0.84","85.20","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_8271cb833b8e7dc7","critical","likely","9.8","CVE-2023-38408","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2023-38408","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2023-38408","The nmap 'vulners' NSE script matched CVE-2023-38408 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2023-38408 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 79.7% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2023-38408.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2023-38408 · CVSS 9.8
+Matched line: cve false CVE-2023-38408 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2023-38408","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2023-38408; https://osv.dev/list?q=CVE-2023-38408","nmap:vulners:127.0.0.1:2224:CVE-2023-38408","08 Dec 2026 11:19 UTC","","","0","0.80","84.56","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_f5d3d8dbb0bb1e54","critical","likely","9.8","CVE-2022-23943","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2022-23943","127.0.0.1","9090","http","127.0.0.1","open","CVE-2022-23943","The nmap 'vulners' NSE script matched CVE-2022-23943 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2022-23943 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 50.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2022-23943.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2022-23943 · CVSS 9.8
+Matched line: cve false CVE-2022-23943 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2022-23943","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2022-23943; https://osv.dev/list?q=CVE-2022-23943","nmap:vulners:127.0.0.1:9090:CVE-2022-23943","08 Dec 2026 11:19 UTC","","","0","0.50","80.13","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_775e02427285daf2","critical","likely","9.8","CVE-2024-38476","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2024-38476","127.0.0.1","9090","http","127.0.0.1","open","CVE-2024-38476","The nmap 'vulners' NSE script matched CVE-2024-38476 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2024-38476 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 41.6% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2024-38476.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2024-38476 · CVSS 9.8
+Matched line: cve false CVE-2024-38476 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2024-38476","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2024-38476; https://osv.dev/list?q=CVE-2024-38476","nmap:vulners:127.0.0.1:9090:CVE-2024-38476","08 Dec 2026 11:19 UTC","","","0","0.42","78.84","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_16b48410d32f5ace","critical","likely","9.8","CVE-2022-22720","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2022-22720","127.0.0.1","9090","http","127.0.0.1","assigned","CVE-2022-22720","The nmap 'vulners' NSE script matched CVE-2022-22720 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2022-22720 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 28.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2022-22720.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2022-22720 · CVSS 9.8
+Matched line: cve false CVE-2022-22720 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2022-22720","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2022-22720; https://osv.dev/list?q=CVE-2022-22720","nmap:vulners:127.0.0.1:9090:CVE-2022-22720","08 Dec 2026 11:19 UTC","","","0","0.28","76.83","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_3a806c4db95110a3","critical","likely","9.8","CVE-2022-31813","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2022-31813","127.0.0.1","9090","http","127.0.0.1","open","CVE-2022-31813","The nmap 'vulners' NSE script matched CVE-2022-31813 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2022-31813 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 3.5% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2022-31813.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2022-31813 · CVSS 9.8
+Matched line: cve false CVE-2022-31813 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2022-31813","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2022-31813; https://osv.dev/list?q=CVE-2022-31813","nmap:vulners:127.0.0.1:9090:CVE-2022-31813","08 Dec 2026 11:19 UTC","","","0","0.04","73.13","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_7bccd90f79b641d3","critical","likely","9.8","CVE-2023-28531","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2023-28531","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2023-28531","The nmap 'vulners' NSE script matched CVE-2023-28531 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2023-28531 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 3.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2023-28531.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2023-28531 · CVSS 9.8
+Matched line: cve false CVE-2023-28531 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2023-28531","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2023-28531; https://osv.dev/list?q=CVE-2023-28531","nmap:vulners:127.0.0.1:2224:CVE-2023-28531","08 Dec 2026 11:19 UTC","","","0","0.03","73.06","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_d3a3106ab4958c18","critical","likely","9.8","CVE-2024-38474","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2024-38474","127.0.0.1","9090","http","127.0.0.1","open","CVE-2024-38474","The nmap 'vulners' NSE script matched CVE-2024-38474 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2024-38474 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 2.5% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2024-38474.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2024-38474 · CVSS 9.8
+Matched line: cve false CVE-2024-38474 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2024-38474","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2024-38474; https://osv.dev/list?q=CVE-2024-38474","nmap:vulners:127.0.0.1:9090:CVE-2024-38474","08 Dec 2026 11:19 UTC","","","0","0.02","72.97","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_221005a81ca28c29","critical","likely","9.8","CVE-2026-28780","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2026-28780","127.0.0.1","9090","http","127.0.0.1","verified_fixed","CVE-2026-28780","The nmap 'vulners' NSE script matched CVE-2026-28780 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-28780 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 1.4% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-28780.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2026-28780 · CVSS 9.8
+Matched line: cve false CVE-2026-28780 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2026-28780","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-28780; https://osv.dev/list?q=CVE-2026-28780","nmap:vulners:127.0.0.1:9090:CVE-2026-28780","08 Dec 2026 11:19 UTC","","","0","0.01","72.81","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_f628e41dbccb5aaf","critical","likely","9.8","CVE-2026-29167","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2026-29167","127.0.0.1","9090","http","127.0.0.1","open","CVE-2026-29167","The nmap 'vulners' NSE script matched CVE-2026-29167 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-29167 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.7% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-29167.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2026-29167 · CVSS 9.8
+Matched line: mend false MEND:CVE-2026-29167 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2026-29167","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-29167; https://osv.dev/list?q=CVE-2026-29167","nmap:vulners:127.0.0.1:9090:CVE-2026-29167","08 Dec 2026 11:19 UTC","","","0","0.01","72.70","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_0d704e064aaf5907","critical","likely","9.8","CVE-2026-57941","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2026-57941","127.0.0.1","9090","http","127.0.0.1","triaged","CVE-2026-57941","The nmap 'vulners' NSE script matched CVE-2026-57941 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-57941 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.6% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-57941.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2026-57941 · CVSS 9.8
+Matched line: cve false CVE-2026-57941 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2026-57941","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-57941; https://osv.dev/list?q=CVE-2026-57941","nmap:vulners:127.0.0.1:9090:CVE-2026-57941","08 Dec 2026 11:19 UTC","","","0","0.01","72.70","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_f6449ffa6c6384e2","critical","likely","9.8","CVE-2026-44631","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2026-44631","127.0.0.1","9090","http","127.0.0.1","open","CVE-2026-44631","The nmap 'vulners' NSE script matched CVE-2026-44631 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-44631 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.5% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-44631.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2026-44631 · CVSS 9.8
+Matched line: mend false MEND:CVE-2026-44631 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2026-44631","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-44631; https://osv.dev/list?q=CVE-2026-44631","nmap:vulners:127.0.0.1:9090:CVE-2026-44631","08 Dec 2026 11:19 UTC","","","0","0.01","72.68","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_31df8f9fddea6308","critical","likely","9.8","CVE-2026-56154","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2026-56154","127.0.0.1","9090","http","127.0.0.1","open","CVE-2026-56154","The nmap 'vulners' NSE script matched CVE-2026-56154 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-56154 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.6% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-56154.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2026-56154 · CVSS 9.8
+Matched line: mend false MEND:CVE-2026-56154 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2026-56154","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-56154; https://osv.dev/list?q=CVE-2026-56154","nmap:vulners:127.0.0.1:9090:CVE-2026-56154","08 Dec 2026 11:19 UTC","","","0","0.01","72.68","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_31881b747b3b7d41","critical","likely","9.8","CVE-2026-59797","","","nmap","discovery","Unpatched Apache httpd 2.4.49 — CVE-2026-59797","127.0.0.1","9090","http","127.0.0.1","open","CVE-2026-59797","The nmap 'vulners' NSE script matched CVE-2026-59797 for 127.0.0.1:9090/tcp (http, Apache httpd 2.4.49) with CVSS 9.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-59797 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.5% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: Apache httpd 2.4.49. CVSS base score 9.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 9090 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-59797.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:9090/tcp open http · banner: Apache httpd 2.4.49 (Unix)
+NSE script: vulners (http service)
+CVE-2026-59797 · CVSS 9.8
+Matched line: mend false MEND:CVE-2026-59797 9.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:9090 · CVE-2026-59797","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade Apache httpd 2.4.49 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-59797; https://osv.dev/list?q=CVE-2026-59797","nmap:vulners:127.0.0.1:9090:CVE-2026-59797","08 Dec 2026 11:19 UTC","","","0","0.01","72.68","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_9664c4f7f8b412b1","critical","likely","9.4","CVE-2026-60002","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-60002","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-60002","The nmap 'vulners' NSE script matched CVE-2026-60002 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 9.4. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-60002 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.4% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 9.4. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-60002.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-60002 · CVSS 9.4
+Matched line: cve false CVE-2026-60002 9.4
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-60002","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-60002; https://osv.dev/list?q=CVE-2026-60002","nmap:vulners:127.0.0.1:2224:CVE-2026-60002","08 Dec 2026 11:19 UTC","","","0","0.00","69.87","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_279209e8cc5bf583","high","likely","8.1","CVE-2026-123158","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-123158","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-123158","The nmap 'vulners' NSE script matched CVE-2026-123158 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 8.1. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-123158 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. CISA lists this CVE as known exploited in the wild, which raises real-world priority. EPSS estimates a 89.6% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 8.1. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-123158.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-123158 · CVSS 8.1
+Matched line: cve false CVE-2026-123158 8.1
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-123158","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-123158; https://osv.dev/list?q=CVE-2026-123158; https://www.cisa.gov/known-exploited-vulnerabilities-catalog","nmap:vulners:127.0.0.1:2224:CVE-2026-123158","08 Dec 2026 11:19 UTC","","","1","0.90","92.14","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_c4077bfa04eb6139","high","likely","8.1","CVE-2024-6387","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2024-6387","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2024-6387","The nmap 'vulners' NSE script matched CVE-2024-6387 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 8.1. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2024-6387 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 99.5% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 8.1. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2024-6387.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2024-6387 · CVSS 8.1
+Matched line: cve false CVE-2024-6387 8.1
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2024-6387","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2024-6387; https://osv.dev/list?q=CVE-2024-6387","nmap:vulners:127.0.0.1:2224:CVE-2024-6387","08 Dec 2026 11:19 UTC","","","0","1.00","75.63","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_cc1e53ffd43244c4","high","likely","8.1","CVE-2026-35385","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-35385","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-35385","The nmap 'vulners' NSE script matched CVE-2026-35385 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 8.1. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-35385 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.6% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 8.1. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-35385.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-35385 · CVSS 8.1
+Matched line: cve false CVE-2026-35385 8.1
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-35385","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-35385; https://osv.dev/list?q=CVE-2026-35385","nmap:vulners:127.0.0.1:2224:CVE-2026-35385","08 Dec 2026 11:19 UTC","","","0","0.01","60.80","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_54070bc54b88ee78","high","likely","8.1","CVE-2026-35386","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-35386","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-35386","The nmap 'vulners' NSE script matched CVE-2026-35386 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 8.1. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-35386 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.4% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 8.1. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-35386.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-35386 · CVSS 8.1
+Matched line: cve false CVE-2026-35386 8.1
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-35386","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-35386; https://osv.dev/list?q=CVE-2026-35386","nmap:vulners:127.0.0.1:2224:CVE-2026-35386","08 Dec 2026 11:19 UTC","","","0","0.00","60.75","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_3db3125477608cb5","high","likely","8.1","CVE-2026-35414","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-35414","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-35414","The nmap 'vulners' NSE script matched CVE-2026-35414 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 8.1. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-35414 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 8.1. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-35414.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-35414 · CVSS 8.1
+Matched line: cve false CVE-2026-35414 8.1
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-35414","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-35414; https://osv.dev/list?q=CVE-2026-35414","nmap:vulners:127.0.0.1:2224:CVE-2026-35414","08 Dec 2026 11:19 UTC","","","0","0.00","60.73","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_b70e4cf2a060b590","high","likely","7.8","CVE-2026-106583","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106583","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106583","The nmap 'vulners' NSE script matched CVE-2026-106583 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 7.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106583 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 7.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106583.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106583 · CVSS 7.8
+Matched line: cve false CVE-2026-106583 7.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106583","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106583; https://osv.dev/list?q=CVE-2026-106583","nmap:vulners:127.0.0.1:2224:CVE-2026-106583","08 Dec 2026 11:19 UTC","","","0","0.00","58.62","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_3594154eceac0004","high","confirmed","7.0","","","","ssh_inventory","enumeration","Missing patch: musl 1.2.3-r3 (ALPINE-CVE-2025-26519)","127.0.0.1","","","127.0.0.1","open","","musl 1.2.3-r3 on 127.0.0.1 is affected by ALPINE-CVE-2025-26519 and fixed in 1.2.3-r4. Correlation from the installed package version reported by the package manager and the OSV.dev advisory database; no exploitation was attempted.
+
+Impact: If exploited, this issue can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker.
+
+Assessment: Affected component: musl 1.2.3-r3. CVSS base score 7.0. Validated by direct evidence from the assessment.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p <port> 127.0.0.1` or the platform package query), then compare it with the vendor advisory for the component.
+
+Confidence: Validated by direct evidence from the assessment.","Host: 127.0.0.1 (authenticated SSH as root, read-only inventory)
+Installed package: musl 1.2.3-r3
+OSV advisory: ALPINE-CVE-2025-26519
+Fixed version: 1.2.3-r4
+CVSS: 7.0 (CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H)
+Method: authenticated read-only inventory; no sudo and no writes.
+
+Assessment evidence: Detected by ssh_inventory · confidence confirmed · asset 127.0.0.1 · fixed version 1.2.3-r4","Upgrade musl to 1.2.3-r4 or later
+
+Steps: Upgrade musl 1.2.3-r3 to 1.2.3-r4 or a later vendor-supported release using the platform package manager (`apt`, `dnf`/`yum`, `apk` or equivalent), following change-control and rollback procedures.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://www.cve.org/","ssh_inventory:127.0.0.1:musl:ALPINE-CVE-2025-26519","08 Dec 2026 11:19 UTC","","","0","","58.00","CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H","1.2.3-r4","0","update_available","2026-12-08T11:19:57+00:00","2026-12-08T11:19:57+00:00","1"
+"fnd_2d83d95c79db8696","high","likely","7.5","CVE-2026-60000","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-60000","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-60000","The nmap 'vulners' NSE script matched CVE-2026-60000 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 7.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-60000 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.6% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 7.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-60000.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-60000 · CVSS 7.5
+Matched line: cve false CVE-2026-60000 7.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-60000","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-60000; https://osv.dev/list?q=CVE-2026-60000","nmap:vulners:127.0.0.1:2224:CVE-2026-60000","08 Dec 2026 11:19 UTC","","","0","0.01","56.59","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_4a709464255640f0","high","likely","7.5","CVE-2026-106553","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106553","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106553","The nmap 'vulners' NSE script matched CVE-2026-106553 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 7.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106553 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 7.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106553.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106553 · CVSS 7.5
+Matched line: cve false CVE-2026-106553 7.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106553","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106553; https://osv.dev/list?q=CVE-2026-106553","nmap:vulners:127.0.0.1:2224:CVE-2026-106553","08 Dec 2026 11:19 UTC","","","0","0.00","56.52","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_36d814c949fbaf5a","high","likely","7.5","CVE-2026-106555","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106555","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106555","The nmap 'vulners' NSE script matched CVE-2026-106555 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 7.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106555 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 7.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106555.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106555 · CVSS 7.5
+Matched line: cve false CVE-2026-106555 7.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106555","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106555; https://osv.dev/list?q=CVE-2026-106555","nmap:vulners:127.0.0.1:2224:CVE-2026-106555","08 Dec 2026 11:19 UTC","","","0","0.00","56.52","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_17359e0e14c8b8a4","high","likely","7.5","CVE-2026-59999","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-59999","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-59999","The nmap 'vulners' NSE script matched CVE-2026-59999 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 7.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-59999 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 7.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-59999.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-59999 · CVSS 7.5
+Matched line: cve false CVE-2026-59999 7.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-59999","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-59999; https://osv.dev/list?q=CVE-2026-59999","nmap:vulners:127.0.0.1:2224:CVE-2026-59999","08 Dec 2026 11:19 UTC","","","0","0.00","56.52","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_ed1e63e479bb9551","high","confirmed","","","","","ffuf","enumeration","Exposed backup or dump location: /backup.zip","127.0.0.1:9090","","http","http://127.0.0.1:9090/backup.zip","open","","ffuf discovered '/backup.zip' on http://127.0.0.1:9090 (HTTP 200, 41 bytes, application/zip). The response was re-fetched and its content validated (ZIP magic PK). Backups and database dumps often contain the full data set and credentials.
+
+Impact: Backups and database dumps can contain the full data set, password hashes and customer data. A single exposed archive can defeat other access controls.
+
+How to verify: Request http://127.0.0.1:9090/backup.zip and inspect the status, content type and body; the scanner only reports content that passed baseline and content validation.
+
+Confidence: Validated by direct evidence from the assessment.","GET http://127.0.0.1:9090/backup.zip -> 200
+Content-Type: application/zip
+Length: 41 bytes · SHA-256: 8d201b84a601612f
+Validation: ZIP magic PK
+First line: PK (binary archive)
+baseline HTTP 404 · 181B · text/html; charset=utf-8 · sha256:b6ffd8498eaf6b0e
+Response differs from the soft-404 baseline and the content validates.
+
+Assessment evidence: Detected by ffuf · confidence confirmed · asset 127.0.0.1:9090","Remove the exposed resource or restrict it to trusted networks/authenticated users, rotate any credentials it contains, and review the deployment for other leaked artefacts.
+
+Steps: Delete or move the archive outside the web root, rotate credentials found inside it, notify the data owner if personal data was exposed, and restrict backup storage to trusted networks.
+
+Verification: Re-request the path after the fix and confirm it returns 404/403 with no sensitive body.","https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/","ffuf:127.0.0.1:9090:/backup.zip","08 Dec 2026 11:19 UTC","","","0","","50.00","","","0","","2026-12-08T11:19:57+00:00","2026-12-08T11:19:57+00:00","1"
+"fnd_9499629a4813df01","high","confirmed","","","","","ffuf","enumeration","Exposed Git repository: /.git/config","127.0.0.1:9090","","http","http://127.0.0.1:9090/.git/config","open","","ffuf discovered '/.git/config' on http://127.0.0.1:9090 (HTTP 200, 110 bytes, text/plain). The response was re-fetched and its content validated ([core] + repositoryformatversion). A reachable .git directory can leak full source history and secrets.
+
+Impact: Version-control metadata can expose full source history, internal hostnames, developer identities and secrets committed by mistake. Attackers use it to find further weaknesses.
+
+How to verify: Request http://127.0.0.1:9090/.git/config and inspect the status, content type and body; the scanner only reports content that passed baseline and content validation.
+
+Confidence: Validated by direct evidence from the assessment.","GET http://127.0.0.1:9090/.git/config -> 200
+Content-Type: text/plain
+Length: 110 bytes · SHA-256: 903c4dbadd070ed6
+Validation: [core] + repositoryformatversion
+First line: [core]
+baseline HTTP 404 · 181B · text/html; charset=utf-8 · sha256:b6ffd8498eaf6b0e
+Response differs from the soft-404 baseline and the content validates.
+
+Assessment evidence: Detected by ffuf · confidence confirmed · asset 127.0.0.1:9090","Remove the exposed resource or restrict it to trusted networks/authenticated users, rotate any credentials it contains, and review the deployment for other leaked artefacts.
+
+Steps: Remove the repository metadata from the web root, block dot-directories at the reverse proxy, rotate any secrets found in history and audit the repository before re-deploying.
+
+Verification: Re-request the path after the fix and confirm it returns 404/403 with no sensitive body.","https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/","ffuf:127.0.0.1:9090:/.git/config","08 Dec 2026 11:19 UTC","","","0","","50.00","","","0","","2026-12-08T11:19:57+00:00","2026-12-08T11:19:57+00:00","1"
+"fnd_ed059b8f6dcc42a1","medium","likely","5.9","CVE-2023-48795","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2023-48795","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2023-48795","The nmap 'vulners' NSE script matched CVE-2023-48795 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 5.9. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2023-48795 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 94.4% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 5.9. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2023-48795.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2023-48795 · CVSS 5.9
+Matched line: cve false CVE-2023-48795 5.9
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2023-48795","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2023-48795; https://osv.dev/list?q=CVE-2023-48795","nmap:vulners:127.0.0.1:2224:CVE-2023-48795","08 Dec 2026 11:19 UTC","","","0","0.94","59.46","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_b04915ff6cee620f","medium","likely","6.5","CVE-2023-51385","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2023-51385","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2023-51385","The nmap 'vulners' NSE script matched CVE-2023-51385 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 6.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2023-51385 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 19.8% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 6.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2023-51385.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2023-51385 · CVSS 6.5
+Matched line: cve false CVE-2023-51385 6.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2023-51385","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2023-51385; https://osv.dev/list?q=CVE-2023-51385","nmap:vulners:127.0.0.1:2224:CVE-2023-51385","08 Dec 2026 11:19 UTC","","","0","0.20","52.46","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_2df23b714ca66452","medium","likely","6.8","CVE-2025-26465","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2025-26465","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2025-26465","The nmap 'vulners' NSE script matched CVE-2025-26465 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 6.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2025-26465 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 5.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 6.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2025-26465.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2025-26465 · CVSS 6.8
+Matched line: cve false CVE-2025-26465 6.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2025-26465","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2025-26465; https://osv.dev/list?q=CVE-2025-26465","nmap:vulners:127.0.0.1:2224:CVE-2025-26465","08 Dec 2026 11:19 UTC","","","0","0.05","52.39","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_c1e8f0df1c3c826c","medium","confirmed","","","","","ssh_inventory","enumeration","End-of-life software: alpine 3.16","127.0.0.1","","","127.0.0.1","open","","alpine 3.16 is past its vendor support window; security fixes are no longer published for this branch, so new vulnerabilities will remain unpatched.
+
+Impact: alpine 3.16 no longer receives vendor security updates (support ended 2024-05-23). New vulnerabilities will remain unpatched, and compliance frameworks may treat the asset as unsupported. Risk increases with internet exposure and data sensitivity.
+
+How to verify: Confirm the OS/product release from the authenticated inventory or version banner and compare it with the vendor lifecycle page.
+
+Confidence: Validated by direct evidence from the assessment.","Host: 127.0.0.1 (authenticated read-only inventory)
+Detected: Alpine Linux 3.16.9 (ID=alpine, kernel n/a)
+Vendor support ended: 2024-05-23
+Latest supported release in this branch: 3.16.9
+Source: https://endoflife.date/alpine
+
+Assessment evidence: Detected by ssh_inventory · confidence confirmed · asset 127.0.0.1","Plan an upgrade to a supported release; until then isolate the host and apply compensating controls.
+
+Steps: Plan an upgrade/migration of alpine 3.16 to a supported release. Inventory dependent applications and validate compatibility before cutover; do not rely on community forks for security fixes.
+
+Interim controls: Isolate the asset, restrict inbound/outbound access, increase monitoring, and record a time-bound risk acceptance if migration cannot be completed immediately.","https://endoflife.date/; https://owasp.org/www-project-top-ten/","ssh_inventory:eol:127.0.0.1:alpine:3.16","08 Dec 2026 11:19 UTC","","","0","","50.00","","","1","unknown","2026-12-08T11:19:57+00:00","2026-12-08T11:19:57+00:00","1"
+"fnd_ab535fa54200a90e","medium","likely","6.5","CVE-2026-106552","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106552","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106552","The nmap 'vulners' NSE script matched CVE-2026-106552 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 6.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106552 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.4% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 6.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106552.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106552 · CVSS 6.5
+Matched line: cve false CVE-2026-106552 6.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106552","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106552; https://osv.dev/list?q=CVE-2026-106552","nmap:vulners:127.0.0.1:2224:CVE-2026-106552","08 Dec 2026 11:19 UTC","","","0","0.00","49.55","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_8efbbaa2fcda2443","medium","likely","6.5","CVE-2026-35387","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-35387","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-35387","The nmap 'vulners' NSE script matched CVE-2026-35387 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 6.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-35387 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.3% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 6.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-35387.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-35387 · CVSS 6.5
+Matched line: cve false CVE-2026-35387 6.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-35387","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-35387; https://osv.dev/list?q=CVE-2026-35387","nmap:vulners:127.0.0.1:2224:CVE-2026-35387","08 Dec 2026 11:19 UTC","","","0","0.00","49.54","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_35b84c0fb0b5500c","medium","likely","6.5","CVE-2026-60001","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-60001","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-60001","The nmap 'vulners' NSE script matched CVE-2026-60001 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 6.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-60001 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.3% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 6.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-60001.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-60001 · CVSS 6.5
+Matched line: cve false CVE-2026-60001 6.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-60001","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-60001; https://osv.dev/list?q=CVE-2026-60001","nmap:vulners:127.0.0.1:2224:CVE-2026-60001","08 Dec 2026 11:19 UTC","","","0","0.00","49.54","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_1697cde1066c8f34","medium","likely","6.5","CVE-2026-106585","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106585","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106585","The nmap 'vulners' NSE script matched CVE-2026-106585 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 6.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106585 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 6.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106585.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106585 · CVSS 6.5
+Matched line: cve false CVE-2026-106585 6.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106585","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106585; https://osv.dev/list?q=CVE-2026-106585","nmap:vulners:127.0.0.1:2224:CVE-2026-106585","08 Dec 2026 11:19 UTC","","","0","0.00","49.53","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_02742dad8b3f3903","medium","likely","6.5","CVE-2026-59998","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-59998","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-59998","The nmap 'vulners' NSE script matched CVE-2026-59998 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 6.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-59998 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 6.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-59998.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-59998 · CVSS 6.5
+Matched line: cve false CVE-2026-59998 6.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-59998","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-59998; https://osv.dev/list?q=CVE-2026-59998","nmap:vulners:127.0.0.1:2224:CVE-2026-59998","08 Dec 2026 11:19 UTC","","","0","0.00","49.53","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_0cbd1fc084c01db6","medium","confirmed","5.5","","","","ssh_inventory","enumeration","Missing patch: busybox 1.35.0-r17 (ALPINE-CVE-2023-42366)","127.0.0.1","","","127.0.0.1","open","","busybox 1.35.0-r17 on 127.0.0.1 is affected by ALPINE-CVE-2023-42366 and fixed in 1.35.0-r18. Correlation from the installed package version reported by the package manager and the OSV.dev advisory database; no exploitation was attempted.
+
+Impact: If exploited, this issue can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker.
+
+Assessment: Affected component: busybox 1.35.0-r17. CVSS base score 5.5. Validated by direct evidence from the assessment.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p <port> 127.0.0.1` or the platform package query), then compare it with the vendor advisory for the component.
+
+Confidence: Validated by direct evidence from the assessment.","Host: 127.0.0.1 (authenticated SSH as root, read-only inventory)
+Installed package: busybox 1.35.0-r17
+OSV advisory: ALPINE-CVE-2023-42366
+Fixed version: 1.35.0-r18
+CVSS: 5.5 (CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H)
+Method: authenticated read-only inventory; no sudo and no writes.
+
+Assessment evidence: Detected by ssh_inventory · confidence confirmed · asset 127.0.0.1 · fixed version 1.35.0-r18","Upgrade busybox to 1.35.0-r18 or later
+
+Steps: Upgrade busybox 1.35.0-r17 to 1.35.0-r18 or a later vendor-supported release using the platform package manager (`apt`, `dnf`/`yum`, `apk` or equivalent), following change-control and rollback procedures.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://www.cve.org/","ssh_inventory:127.0.0.1:busybox:ALPINE-CVE-2023-42366","08 Dec 2026 11:19 UTC","","","0","","47.50","CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H","1.35.0-r18","0","update_available","2026-12-08T11:19:57+00:00","2026-12-08T11:19:57+00:00","1"
+"fnd_41795bb3c9282dc0","medium","likely","5.5","CVE-2023-51384","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2023-51384","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2023-51384","The nmap 'vulners' NSE script matched CVE-2023-51384 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 5.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2023-51384 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.4% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 5.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2023-51384.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2023-51384 · CVSS 5.5
+Matched line: cve false CVE-2023-51384 5.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2023-51384","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2023-51384; https://osv.dev/list?q=CVE-2023-51384","nmap:vulners:127.0.0.1:2224:CVE-2023-51384","08 Dec 2026 11:19 UTC","","","0","0.00","42.56","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_b19a4d951bcd0202","medium","likely","5.4","CVE-2026-59995","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-59995","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-59995","The nmap 'vulners' NSE script matched CVE-2026-59995 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 5.4. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-59995 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 5.4. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-59995.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-59995 · CVSS 5.4
+Matched line: cve false CVE-2026-59995 5.4
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-59995","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-59995; https://osv.dev/list?q=CVE-2026-59995","nmap:vulners:127.0.0.1:2224:CVE-2026-59995","08 Dec 2026 11:19 UTC","","","0","0.00","41.83","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_deb75192c124505a","medium","likely","5.4","CVE-2026-59996","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-59996","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-59996","The nmap 'vulners' NSE script matched CVE-2026-59996 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 5.4. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-59996 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 5.4. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-59996.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-59996 · CVSS 5.4
+Matched line: cve false CVE-2026-59996 5.4
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-59996","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-59996; https://osv.dev/list?q=CVE-2026-59996","nmap:vulners:127.0.0.1:2224:CVE-2026-59996","08 Dec 2026 11:19 UTC","","","0","0.00","41.83","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_b2895f94169aac70","medium","likely","5.4","CVE-2026-59997","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-59997","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-59997","The nmap 'vulners' NSE script matched CVE-2026-59997 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 5.4. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-59997 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 5.4. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-59997.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-59997 · CVSS 5.4
+Matched line: cve false CVE-2026-59997 5.4
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-59997","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-59997; https://osv.dev/list?q=CVE-2026-59997","nmap:vulners:127.0.0.1:2224:CVE-2026-59997","08 Dec 2026 11:19 UTC","","","0","0.00","41.82","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_bd0815296be3fa36","medium","likely","4.8","CVE-2026-73282","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-73282","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-73282","The nmap 'vulners' NSE script matched CVE-2026-73282 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 4.8. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-73282 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 4.8. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-73282.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-73282 · CVSS 4.8
+Matched line: cve false CVE-2026-73282 4.8
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-73282","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-73282; https://osv.dev/list?q=CVE-2026-73282","nmap:vulners:127.0.0.1:2224:CVE-2026-73282","08 Dec 2026 11:19 UTC","","","0","0.00","37.62","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_cfee182c8fb07f86","medium","likely","4.3","CVE-2025-32728","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2025-32728","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2025-32728","The nmap 'vulners' NSE script matched CVE-2025-32728 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 4.3. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2025-32728 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 4.3. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2025-32728.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2025-32728 · CVSS 4.3
+Matched line: cve false CVE-2025-32728 4.3
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2025-32728","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2025-32728; https://osv.dev/list?q=CVE-2025-32728","nmap:vulners:127.0.0.1:2224:CVE-2025-32728","08 Dec 2026 11:19 UTC","","","0","0.00","34.13","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_a3f07b345daeeae2","medium","likely","4.3","CVE-2026-106586","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106586","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106586","The nmap 'vulners' NSE script matched CVE-2026-106586 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 4.3. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106586 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 4.3. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106586.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106586 · CVSS 4.3
+Matched line: cve false CVE-2026-106586 4.3
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106586","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106586; https://osv.dev/list?q=CVE-2026-106586","nmap:vulners:127.0.0.1:2224:CVE-2026-106586","08 Dec 2026 11:19 UTC","","","0","0.00","34.12","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_f8f4a66ba9f9aea0","low","likely","3.7","CVE-2026-106582","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106582","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106582","The nmap 'vulners' NSE script matched CVE-2026-106582 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 3.7. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106582 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 3.7. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106582.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106582 · CVSS 3.7
+Matched line: cve false CVE-2026-106582 3.7
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106582","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106582; https://osv.dev/list?q=CVE-2026-106582","nmap:vulners:127.0.0.1:2224:CVE-2026-106582","08 Dec 2026 11:19 UTC","","","0","0.00","29.93","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_ee50035237ee7dfb","low","likely","3.6","CVE-2025-61984","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2025-61984","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2025-61984","The nmap 'vulners' NSE script matched CVE-2025-61984 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 3.6. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2025-61984 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.5% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 3.6. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2025-61984.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2025-61984 · CVSS 3.6
+Matched line: cve false CVE-2025-61984 3.6
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2025-61984","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2025-61984; https://osv.dev/list?q=CVE-2025-61984","nmap:vulners:127.0.0.1:2224:CVE-2025-61984","08 Dec 2026 11:19 UTC","","","0","0.00","29.27","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_87bcfec697ec0e3e","low","likely","3.6","CVE-2025-61985","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2025-61985","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2025-61985","The nmap 'vulners' NSE script matched CVE-2025-61985 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 3.6. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2025-61985 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 3.6. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2025-61985.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2025-61985 · CVSS 3.6
+Matched line: cve false CVE-2025-61985 3.6
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2025-61985","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2025-61985; https://osv.dev/list?q=CVE-2025-61985","nmap:vulners:127.0.0.1:2224:CVE-2025-61985","08 Dec 2026 11:19 UTC","","","0","0.00","29.22","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_f35cd4bbbaed9787","low","likely","3.6","CVE-2026-106587","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106587","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106587","The nmap 'vulners' NSE script matched CVE-2026-106587 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 3.6. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106587 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 3.6. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106587.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106587 · CVSS 3.6
+Matched line: cve false CVE-2026-106587 3.6
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106587","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106587; https://osv.dev/list?q=CVE-2026-106587","nmap:vulners:127.0.0.1:2224:CVE-2026-106587","08 Dec 2026 11:19 UTC","","","0","0.00","29.21","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_9846590b247f8004","low","likely","3.5","CVE-2026-73281","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-73281","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-73281","The nmap 'vulners' NSE script matched CVE-2026-73281 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 3.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-73281 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 3.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-73281.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-73281 · CVSS 3.5
+Matched line: cve false CVE-2026-73281 3.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-73281","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-73281; https://osv.dev/list?q=CVE-2026-73281","nmap:vulners:127.0.0.1:2224:CVE-2026-73281","08 Dec 2026 11:19 UTC","","","0","0.00","28.52","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_b90db0a94dc270ce","low","likely","3.3","CVE-2026-106584","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106584","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106584","The nmap 'vulners' NSE script matched CVE-2026-106584 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 3.3. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106584 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 3.3. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106584.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106584 · CVSS 3.3
+Matched line: cve false CVE-2026-106584 3.3
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106584","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106584; https://osv.dev/list?q=CVE-2026-106584","nmap:vulners:127.0.0.1:2224:CVE-2026-106584","08 Dec 2026 11:19 UTC","","","0","0.00","27.11","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_1158db7c7d4767ca","low","likely","3.1","CVE-2026-106588","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106588","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106588","The nmap 'vulners' NSE script matched CVE-2026-106588 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 3.1. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106588 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 3.1. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106588.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106588 · CVSS 3.1
+Matched line: cve false CVE-2026-106588 3.1
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106588","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106588; https://osv.dev/list?q=CVE-2026-106588","nmap:vulners:127.0.0.1:2224:CVE-2026-106588","08 Dec 2026 11:19 UTC","","","0","0.00","25.72","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_b9189ab7c0799cee","low","likely","2.9","CVE-2026-106589","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-106589","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-106589","The nmap 'vulners' NSE script matched CVE-2026-106589 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 2.9. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-106589 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.1% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 2.9. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-106589.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-106589 · CVSS 2.9
+Matched line: cve false CVE-2026-106589 2.9
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-106589","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-106589; https://osv.dev/list?q=CVE-2026-106589","nmap:vulners:127.0.0.1:2224:CVE-2026-106589","08 Dec 2026 11:19 UTC","","","0","0.00","24.31","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_02b542085dc4d8b5","low","likely","2.5","CVE-2026-35388","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-35388","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-35388","The nmap 'vulners' NSE script matched CVE-2026-35388 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 2.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-35388 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 2.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-35388.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-35388 · CVSS 2.5
+Matched line: cve false CVE-2026-35388 2.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-35388","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-35388; https://osv.dev/list?q=CVE-2026-35388","nmap:vulners:127.0.0.1:2224:CVE-2026-35388","08 Dec 2026 11:19 UTC","","","0","0.00","21.52","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"
+"fnd_960dde0fb81d6e91","low","likely","2.5","CVE-2026-73283","","","nmap","discovery","Unpatched OpenSSH 9.0 — CVE-2026-73283","127.0.0.1","2224","ssh","127.0.0.1","open","CVE-2026-73283","The nmap 'vulners' NSE script matched CVE-2026-73283 for 127.0.0.1:2224/tcp (ssh, OpenSSH 9.0) with CVSS 2.5. This is version-based correlation from the NSE script, not exploitation proof.
+
+Impact: If exploited, CVE-2026-73283 can affect the confidentiality, integrity and/or availability of the affected service. The practical impact depends on the component's configuration, exposure and the privileges available to an attacker. EPSS estimates a 0.2% probability of exploitation activity in the next 30 days.
+
+Assessment: Affected component: OpenSSH 9.0. CVSS base score 2.5. This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.
+
+How to verify: Confirm the installed version/banner (for example `nmap -sV -p 2224 127.0.0.1` or the platform package query), then compare it with the vendor advisory for CVE-2026-73283.
+
+Confidence: This is a heuristic/banner correlation; validate the exact build and vendor advisory before scheduling emergency remediation.","127.0.0.1:2224/tcp open ssh · banner: OpenSSH 9.0 protocol 2.0
+NSE script: vulners (ssh service)
+CVE-2026-73283 · CVSS 2.5
+Matched line: cve false CVE-2026-73283 2.5
+
+Assessment evidence: Detected by nmap · confidence likely · asset 127.0.0.1:2224 · CVE-2026-73283","Confirm the installed version, apply the vendor update for this CVE and verify the fix; correlation alone does not prove exploitability.
+
+Steps: Upgrade OpenSSH 9.0 to a currently vendor-supported release; if no fixed version is published, apply the vendor workaround and restrict exposure until a patch is available.
+
+Verification: After remediation, re-run the same version check and the relevant authenticated or unauthenticated scan; confirm the CVE no longer matches the installed build.
+
+Compensating controls: Until patched, restrict network access to the service, enable logging/IPS signatures, and remove unnecessary exposure to the internet.","https://nvd.nist.gov/vuln/detail/CVE-2026-73283; https://osv.dev/list?q=CVE-2026-73283","nmap:vulners:127.0.0.1:2224:CVE-2026-73283","08 Dec 2026 11:19 UTC","","","0","0.00","21.52","","","0","","2026-12-08T11:19:46+00:00","2026-12-08T11:19:46+00:00","1"

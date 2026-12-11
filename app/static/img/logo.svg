@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Assay" xmlns:c2pa="http://c2pa.org/manifest">
+  <title>Assay</title>
+  <!-- Hallmark cartouche: an assay office stamps tested metal with a mark like this -->
+  <defs><clipPath id="base"><rect x="0" y="0" width="512" height="396"/></clipPath></defs>
+  <path d="M112 24h288l88 88v288l-88 88H112l-88-88V112z" fill="#000000"/>
+  <!-- Letter A -->
+  <path d="M142 424 256 128l114 296" clip-path="url(#base)" fill="none" stroke="#ffffff" stroke-width="46" stroke-linejoin="miter" stroke-miterlimit="8"/>
+  <path d="M198 310h116" fill="none" stroke="#ffffff" stroke-width="38"/>
+</svg>

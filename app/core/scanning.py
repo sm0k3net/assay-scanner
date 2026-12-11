@@ -1,0 +1,646 @@
+"""Scan lifecycle: creation, queueing, serialization and cancellation."""
+from __future__ import annotations
+
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from .. import config, db
+from ..models import ScanCreate
+from .targets import parse_target
+
+_cancel_events: dict[str, threading.Event] = {}
+_cancel_lock = threading.Lock()
+
+CONFIDENCES = ["confirmed", "likely", "informational"]
+SCAN_STATUSES = ["queued", "running", "completed", "failed", "partial", "cancelled"]
+
+
+class ScanManager:
+    def __init__(self) -> None:
+        self.pool = ThreadPoolExecutor(max_workers=config.MAX_WORKERS,
+                                       thread_name_prefix="aegis-scan")
+        self.active: set[str] = set()
+        self._lock = threading.Lock()
+
+    def submit(self, scan_id: str) -> None:
+        self.pool.submit(self._run, scan_id)
+
+    def _run(self, scan_id: str) -> None:
+        with self._lock:
+            self.active.add(scan_id)
+        try:
+            from .pipeline import execute_scan
+            execute_scan(scan_id)
+        except Exception as exc:  # pragma: no cover - last-resort guard
+            db.update("scans", scan_id, {
+                "status": "failed", "error": f"internal error: {exc}",
+                "finished_at": db.now(), "progress": 100,
+            })
+            db.audit("scan.failed", str(exc), scan_id=scan_id)
+        finally:
+            with self._lock:
+                self.active.discard(scan_id)
+            clear_cancel(scan_id)
+
+    def active_count(self) -> int:
+        with self._lock:
+            return len(self.active)
+
+    def queued_count(self) -> int:
+        row = db.query_one("SELECT COUNT(*) AS c FROM scans WHERE status = 'queued'")
+        return int(row["c"]) if row else 0
+
+
+manager = ScanManager()
+
+
+# --------------------------------------------------------------------- cancel
+
+def cancel_event(scan_id: str) -> threading.Event:
+    with _cancel_lock:
+        event = _cancel_events.get(scan_id)
+        if event is None:
+            event = threading.Event()
+            _cancel_events[scan_id] = event
+        return event
+
+
+def clear_cancel(scan_id: str) -> None:
+    with _cancel_lock:
+        _cancel_events.pop(scan_id, None)
+
+
+def request_cancel(scan_id: str) -> bool:
+    row = db.query_one("SELECT status FROM scans WHERE id = ?", (scan_id,))
+    if not row or row["status"] not in {"queued", "running"}:
+        return False
+    event = cancel_event(scan_id)
+    event.set()
+    db.audit("scan.cancel_requested", "operator requested cancellation", scan_id=scan_id)
+    if row["status"] == "queued":
+        db.update("scans", scan_id, {"status": "cancelled", "finished_at": db.now(),
+                                     "progress": 100, "error": "cancelled before start"})
+        db.execute("UPDATE scan_steps SET status = 'skipped' WHERE scan_id = ? AND status = 'pending'",
+                   (scan_id,))
+    return True
+
+
+# ------------------------------------------------------------------ creation
+
+def _coerce_int(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _wordlist_lines(name: str, fallback: list[str]) -> list[str]:
+    path = Path(config.BASE_DIR) / "app" / "resources" / "wordlists" / name
+    try:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+                 if line.strip() and not line.strip().startswith("#")]
+        if lines:
+            return lines[:500]
+    except OSError:
+        pass
+    return list(fallback)
+
+
+def default_options() -> dict:
+    return {
+        "ports": config.DEFAULT_PORTS,
+        "nmap_ports": config.DEFAULT_PORTS,
+        "rate_limit": config.DEFAULT_RATE,
+        "max_hosts": config.MAX_HOSTS,
+        "tool_timeout": config.TOOL_TIMEOUT,
+        "scan_timeout": config.SCAN_TIMEOUT,
+        "request_timeout": 10,
+        "ffuf_wordlist": "",
+        "ffuf_threads": 40,
+        "ffuf_extensions": ".php,.bak,.old,.zip",
+        "ffuf_recursion": False,
+        "nuclei_severity": "critical,high,medium,low",
+        "nuclei_rate_limit": 150,
+        "nuclei_retries": 1,
+        "nuclei_dast": False,
+        "nmap_timing": "T4",
+        "nmap_discovery": True,
+        "nmap_discovery_probes": "pe,ps,pa,pu",
+        "nmap_discovery_timeout": 90,
+        "nmap_discovery_fallback": True,
+        "nmap_min_rate": 0,
+        "nmap_max_retries": 1,
+        "nmap_version_intensity": 5,
+        "nmap_host_timeout": 0,
+        "sqlmap_forms": True,
+        "sqlmap_level": 1,
+        "sqlmap_risk": 1,
+        "zap_timeout": 240,
+        "zap_mode": "baseline",
+        "allow_credential_attacks": False,
+        "hydra_acknowledge": False,
+        "hydra_users": _wordlist_lines("usernames.txt", ["admin", "root", "user"]),
+        "hydra_passwords": _wordlist_lines("passwords.txt", ["admin", "password", "123456", "letmein"]),
+        "user_agent": "Assay/1.0 (authorized security assessment)",
+    }
+
+
+def sanitize_options(raw: dict | None) -> dict:
+    opts = default_options()
+    incoming = raw or {}
+    if "ports" in incoming and "nmap_ports" not in incoming:
+        incoming = {**incoming, "nmap_ports": incoming["ports"]}
+    for key, value in incoming.items():
+        if key in {"ports", "nmap_ports"}:
+            text = str(value).strip()
+            opts[key] = text[:500] if text else config.DEFAULT_PORTS
+        elif key in {"rate_limit", "nuclei_rate_limit", "ffuf_threads"}:
+            opts[key] = _coerce_int(value, opts.get(key, 100), 1, 500)
+        elif key == "max_hosts":
+            opts[key] = _coerce_int(value, config.MAX_HOSTS, 1, 4096)
+        elif key in {"tool_timeout", "scan_timeout", "request_timeout", "zap_timeout",
+                     "sqlmap_level", "sqlmap_risk", "ffuf_timeout", "nmap_host_timeout"}:
+            ceiling = 86400 if key in {"tool_timeout", "scan_timeout"} else 3600
+            opts[key] = _coerce_int(value, opts.get(key, 60), 1, ceiling)
+        elif key in {"sqlmap_forms", "allow_credential_attacks", "hydra_acknowledge"}:
+            opts[key] = bool(value)
+        elif key in {"hydra_users", "hydra_passwords", "nuclei_tags", "extra_headers"}:
+            if isinstance(value, list):
+                opts[key] = [str(v)[:200] for v in value][:100]
+            elif isinstance(value, str):
+                opts[key] = [v.strip() for v in value.splitlines() if v.strip()][:100]
+        elif key in {"ffuf_wordlist", "nuclei_severity", "nmap_timing", "user_agent",
+                     "nmap_args", "nuclei_args", "ffuf_args", "sqlmap_args", "zap_args",
+                     "nmap_script", "nuclei_templates", "zap_mode"}:
+            opts[key] = str(value)[:500]
+        else:
+            # pass-through unknown scalar options (tool-specific)
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                opts[key] = value
+            elif isinstance(value, list):
+                opts[key] = [str(v)[:200] for v in value][:100]
+    if "nmap_ports" in incoming and "ports" not in incoming:
+        opts["ports"] = opts["nmap_ports"]
+    elif "ports" in incoming and "nmap_ports" not in incoming:
+        opts["nmap_ports"] = opts["ports"]
+    opts["ports"] = opts.get("ports") or opts.get("nmap_ports") or config.DEFAULT_PORTS
+    opts["nmap_ports"] = opts.get("nmap_ports") or opts["ports"]
+    return opts
+
+
+def create_scan(payload: ScanCreate) -> dict:
+    from .tools.registry import tool_names
+
+    project = db.query_one("SELECT * FROM projects WHERE id = ?", (payload.project_id,))
+    if not project:
+        raise ValueError("project not found")
+    if config.REQUIRE_AUTHORIZATION and not payload.authorization.confirmed:
+        raise ValueError("authorization must be confirmed before a scan can be created")
+
+    targets = db.query("SELECT * FROM targets WHERE project_id = ? ORDER BY created_at",
+                       (payload.project_id,))
+    if not targets:
+        raise ValueError("project has no targets; add at least one target first")
+    selected_ids = payload.target_ids or [t["id"] for t in targets]
+    by_id = {t["id"]: t for t in targets}
+    missing = [tid for tid in selected_ids if tid not in by_id]
+    if missing:
+        raise ValueError(f"targets not found in this project: {', '.join(missing[:5])}")
+
+    known = set(tool_names())
+    requested = [t for t in (payload.tools or []) if t]
+    if requested:
+        unknown = [t for t in requested if t not in known]
+        if unknown:
+            raise ValueError(f"unknown tools: {', '.join(unknown)}")
+        tools = list(dict.fromkeys(requested))
+    else:
+        tools = list(config.PROFILES.get(payload.profile, {}).get("tools", []))
+        tools = [t for t in tools if t in known]
+    if not tools:
+        raise ValueError("select at least one tool")
+
+    options = sanitize_options(payload.options)
+    credential_id = str(options.get("credential_id") or "").strip()
+    if credential_id:
+        from .credentials import CredentialError, validate_credential
+
+        try:
+            validate_credential(payload.project_id, credential_id)
+        except CredentialError as exc:
+            raise ValueError(f"credential: {exc}") from exc
+        options["credential_id"] = credential_id
+    profile_tools = config.PROFILES.get(payload.profile, {}).get("tools", [])
+    if profile_tools and set(tools) - set(profile_tools):
+        # custom selection on a named profile is allowed; the profile label stays informational
+        pass
+
+    scan_id = db.uid("scn_")
+    created = db.now()
+    name = (payload.name or "").strip() or (
+        f"{config.PROFILES.get(payload.profile, {}).get('label', 'Custom')} scan — "
+        f"{project['name']}"
+    )
+    db.insert("scans", {
+        "id": scan_id, "project_id": payload.project_id, "name": name[:160],
+        "profile": payload.profile, "status": "queued", "progress": 0,
+        "enabled_tools": db.dumps(tools), "options": db.dumps(options),
+        "stats": db.dumps({}), "error": None,
+        "authorization_note": (payload.authorization.note or "").strip()[:1000],
+        "created_at": created, "started_at": None, "finished_at": None,
+    })
+    db.executemany("INSERT INTO scan_targets (scan_id, target_id) VALUES (?, ?)",
+                   [(scan_id, tid) for tid in selected_ids])
+    db.audit("scan.created",
+             f"profile={payload.profile} tools={','.join(tools)} targets={len(selected_ids)} "
+             f"authz=\"{payload.authorization.note[:200]}\"",
+             scan_id=scan_id, project_id=payload.project_id)
+    manager.submit(scan_id)
+    return get_scan(scan_id)
+
+
+# ----------------------------------------------------------------- serializing
+
+def _severity_dict() -> dict:
+    return {sev: 0 for sev in config.SEVERITIES}
+
+
+def _confidence_dict() -> dict:
+    return {conf: 0 for conf in CONFIDENCES}
+
+
+def confidence_counts(scan_ids: list[str] | None = None,
+                      include_false_positives: bool = False) -> dict[str, dict]:
+    """Confidence histogram per scan (missing/NULL confidence counts as `likely`).
+
+    False positives are excluded by default: they are not actionable findings.
+    """
+    fpos = "" if include_false_positives else " AND COALESCE(status, '') != 'false_positive'"
+    if not scan_ids:
+        rows = db.query("SELECT scan_id, confidence, COUNT(*) AS c FROM findings "
+                        f"WHERE 1 = 1{fpos} GROUP BY scan_id, confidence")
+    else:
+        marks = ",".join("?" for _ in scan_ids)
+        rows = db.query(f"SELECT scan_id, confidence, COUNT(*) AS c FROM findings "
+                        f"WHERE scan_id IN ({marks}){fpos} "
+                        f"GROUP BY scan_id, confidence", scan_ids)
+    out: dict[str, dict] = {}
+    for row in rows:
+        bucket = out.setdefault(row["scan_id"], _confidence_dict())
+        conf = row["confidence"] if row["confidence"] in bucket else "likely"
+        bucket[conf] += int(row["c"])
+    return out
+
+
+def severity_counts(scan_ids: list[str] | None = None,
+                    include_false_positives: bool = False) -> dict[str, dict]:
+    """Severity histogram per scan; false positives are excluded by default."""
+    if not scan_ids:
+        rows = db.query("SELECT scan_id, severity, COUNT(*) AS c FROM findings "
+                        "WHERE COALESCE(status, '') != 'false_positive' GROUP BY scan_id, severity")
+    else:
+        marks = ",".join("?" for _ in scan_ids)
+        rows = db.query(f"SELECT scan_id, severity, COUNT(*) AS c FROM findings "
+                        f"WHERE scan_id IN ({marks}) AND COALESCE(status, '') != 'false_positive' "
+                        f"GROUP BY scan_id, severity", scan_ids)
+    out: dict[str, dict] = {}
+    for row in rows:
+        bucket = out.setdefault(row["scan_id"], _severity_dict())
+        sev = row["severity"] if row["severity"] in bucket else "info"
+        bucket[sev] += int(row["c"])
+    return out
+
+
+def serialize_target(row: dict) -> dict:
+    return {
+        "id": row["id"], "project_id": row["project_id"], "kind": row["kind"],
+        "value": row["value"], "label": row.get("label") or "",
+        "tags": db.loads(row.get("tags"), []), "created_at": row["created_at"],
+    }
+
+
+def serialize_step(row: dict) -> dict:
+    return {
+        "id": row["id"], "scan_id": row["scan_id"], "key": row["key"], "name": row["name"],
+        "phase": row["phase"], "tool": row["tool"], "status": row["status"],
+        "started_at": row["started_at"], "finished_at": row["finished_at"],
+        "exit_code": row["exit_code"], "command": row.get("command") or "",
+        "output_file": row.get("output_file") or "",
+        "summary": db.loads(row.get("summary"), {}),
+        "findings_count": row.get("findings_count") or 0,
+        "error": row.get("error") or "", "ord": row.get("ord") or 0,
+    }
+
+
+def confidence_percent(row: dict) -> tuple[int, str]:
+    """Human-readable 0–100 confidence, calibrated by evidence source."""
+    level = str(row.get("confidence") or "likely").lower()
+    base = {"confirmed": 90, "likely": 60, "informational": 22}.get(level, 60)
+    tool = str(row.get("tool") or "").lower()
+    base += {"ffuf": 8, "ssh_inventory": 8, "sqlmap": 7, "wapiti": 2,
+             "zap": -4, "nuclei": -3, "nikto": -5, "searchsploit": -15}.get(tool, 0)
+    evidence = str(row.get("evidence") or "")
+    if len(evidence) >= 80:
+        base += 3
+    if level == "confirmed" and not evidence:
+        base -= 12
+    if level == "informational":
+        base = min(base, 25)
+    score = max(0, min(100, base))
+    reason = ("Direct/validated evidence" if level == "confirmed"
+              else "Correlated observation; validate before treating as confirmed"
+              if level == "likely" else "Context only; not a vulnerability")
+    return score, reason
+
+
+def serialize_finding(row: dict) -> dict:
+    first_seen = row.get("first_seen") or row.get("created_at")
+    confidence_score, confidence_reason = confidence_percent(row)
+    return {
+        "id": row["id"], "scan_id": row["scan_id"], "project_id": row["project_id"],
+        "target": row.get("target") or "", "host": row.get("host") or "",
+        "port": row.get("port"), "service": row.get("service") or "",
+        "tool": row.get("tool") or "", "phase": row.get("phase") or "",
+        "template_id": row.get("template_id") or "", "name": row["name"],
+        "severity": row["severity"], "cvss": row.get("cvss"),
+        "cve": row.get("cve") or "", "cwe": row.get("cwe") or "",
+        "owasp": row.get("owasp") or "", "description": row.get("description") or "",
+        "evidence": row.get("evidence") or "", "remediation": row.get("remediation") or "",
+        "refs": db.loads(row.get("refs"), []),
+        "status": db.normalize_status(row.get("status")),
+        "fingerprint": row.get("fingerprint") or "",
+        "confidence": row.get("confidence") or "likely",
+        "confidence_score": confidence_score,
+        "confidence_reason": confidence_reason,
+        "likelihood": __import__("app.core.classification", fromlist=["likelihood"]).likelihood(row),
+        "created_at": row.get("created_at"),
+        # ---- v3 lifecycle / risk enrichment (additive) ----
+        "owner": row.get("owner") or "", "due_date": row.get("due_date") or "",
+        "ticket_ref": row.get("ticket_ref") or "",
+        "triage_reason": row.get("triage_reason") or "",
+        "acceptance_ref": row.get("acceptance_ref") or "",
+        "acceptance_expires": row.get("acceptance_expires") or "",
+        "acceptance_approved_by": row.get("acceptance_approved_by") or "",
+        "asset_id": row.get("asset_id") or "",
+        "kev": int(row.get("kev") or 0), "epss": row.get("epss"),
+        "risk_score": row.get("risk_score"),
+        "cvss_vector": row.get("cvss_vector") or "",
+        "fixed_version": row.get("fixed_version") or "",
+        "eol": int(row.get("eol") or 0),
+        "patch_status": row.get("patch_status") or "",
+        "first_seen": first_seen or "", "last_seen": row.get("last_seen") or "",
+        "scan_count": int(row.get("scan_count") or 1),
+        "is_new": int(row.get("is_new") if row.get("is_new") is not None else 1),
+    }
+
+
+def serialize_scan(row: dict, severity: dict | None = None,
+                   confidence: dict | None = None) -> dict:
+    sev = _severity_dict()
+    if severity:
+        sev.update(severity)
+    conf = _confidence_dict()
+    if confidence:
+        conf.update(confidence)
+    return {
+        "id": row["id"], "project_id": row["project_id"],
+        "project_name": row.get("project_name") or "",
+        "name": row["name"], "profile": row["profile"], "status": row["status"],
+        "progress": row.get("progress") or 0,
+        "created_at": row["created_at"], "started_at": row.get("started_at"),
+        "finished_at": row.get("finished_at"),
+        "enabled_tools": db.loads(row.get("enabled_tools"), []),
+        "options": db.loads(row.get("options"), {}),
+        "stats": db.loads(row.get("stats"), {}),
+        "error": row.get("error") or "",
+        "authorization_note": row.get("authorization_note") or "",
+        "target_count": int(row.get("target_count") or 0),
+        "finding_count": int(row.get("finding_count") or 0),
+        "severity": sev,
+        "confidence": conf,
+        # ---- v3 additive summary fields ----
+        "asset_count": int((db.loads(row.get("stats"), {}) or {}).get("asset_count") or 0),
+        "delta": (db.loads(row.get("stats"), {}) or {}).get("delta") or {},
+    }
+
+
+def _scan_conditions(project_id: str | None = None, status: str | None = None,
+                     profile: str | None = None, q: str | None = None,
+                     date_from: str | None = None,
+                     date_to: str | None = None) -> list[tuple[str, str, list]]:
+    conditions: list[tuple[str, str, list]] = []
+    if project_id:
+        conditions.append(("project", "s.project_id = ?", [project_id]))
+    if status and status != "all":
+        conditions.append(("status", "s.status = ?", [status]))
+    if profile and profile != "all":
+        conditions.append(("profile", "s.profile = ?", [profile]))
+    if q:
+        like = f"%{q}%"
+        conditions.append(("q", "(s.name LIKE ? OR s.id LIKE ? OR p.name LIKE ?)",
+                           [like, like, like]))
+    low = db.iso_bound(date_from)
+    high = db.iso_bound(date_to, end=True)
+    if low:
+        conditions.append(("date", "s.created_at >= ?", [low]))
+    if high:
+        conditions.append(("date", "s.created_at <= ?", [high]))
+    return conditions
+
+
+_SCAN_SELECT = """SELECT s.*, p.name AS project_name,
+           (SELECT COUNT(*) FROM scan_targets st WHERE st.scan_id = s.id) AS target_count,
+           (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id
+                AND COALESCE(f.status, '') != 'false_positive') AS finding_count
+        FROM scans s JOIN projects p ON p.id = s.project_id"""
+
+
+def _scan_rows(conditions: list[tuple[str, str, list]], limit: int,
+               offset: int) -> list[dict]:
+    clause, params = db.build_where(conditions)
+    rows = db.query(f"{_SCAN_SELECT} {clause} ORDER BY s.created_at DESC, s.id DESC "
+                    f"LIMIT ? OFFSET ?", (*params, limit, offset))
+    counts = severity_counts([r["id"] for r in rows])
+    conf = confidence_counts([r["id"] for r in rows])
+    return [serialize_scan(r, counts.get(r["id"]), conf.get(r["id"])) for r in rows]
+
+
+def _scan_facets(conditions: list[tuple[str, str, list]]) -> dict:
+    status = {key: 0 for key in SCAN_STATUSES}
+    clause, params = db.build_where(conditions, exclude="status")
+    for row in db.query(f"SELECT s.status AS k, COUNT(*) AS c FROM scans s "
+                        f"JOIN projects p ON p.id = s.project_id {clause} "
+                        f"GROUP BY s.status", params):
+        key = row["k"] if row["k"] in status else (row["k"] or "unknown")
+        status[key] = status.get(key, 0) + int(row["c"])
+
+    profile = {key: 0 for key in config.PROFILES}
+    clause, params = db.build_where(conditions, exclude="profile")
+    for row in db.query(f"SELECT s.profile AS k, COUNT(*) AS c FROM scans s "
+                        f"JOIN projects p ON p.id = s.project_id {clause} "
+                        f"GROUP BY s.profile", params):
+        key = row["k"] if row["k"] in profile else (row["k"] or "custom")
+        profile[key] = profile.get(key, 0) + int(row["c"])
+
+    clause, params = db.build_where(conditions, exclude="project")
+    project: dict[str, dict] = {}
+    for row in db.query(f"SELECT s.project_id AS id, p.name AS name, COUNT(*) AS c "
+                        f"FROM scans s JOIN projects p ON p.id = s.project_id {clause} "
+                        f"GROUP BY s.project_id, p.name ORDER BY c DESC", params):
+        project[row["id"]] = {"id": row["id"], "name": row["name"] or "",
+                              "count": int(row["c"])}
+    return {"status": status, "profile": profile, "project": project}
+
+
+def query_scans(project_id: str | None = None, status: str | None = None,
+                profile: str | None = None, q: str | None = None,
+                date_from: str | None = None, date_to: str | None = None,
+                limit: int = 100, offset: int = 0) -> dict:
+    """Paginated scan explorer with filter-aware facets."""
+    limit = max(1, min(500, int(limit or 100)))
+    offset = max(0, int(offset or 0))
+    conditions = _scan_conditions(project_id, status, profile, q, date_from, date_to)
+    clause, params = db.build_where(conditions)
+    total_row = db.query_one(f"SELECT COUNT(*) AS c FROM scans s "
+                             f"JOIN projects p ON p.id = s.project_id {clause}", params)
+    total = int(total_row["c"]) if total_row else 0
+    return {"items": _scan_rows(conditions, limit, offset), "total": total,
+            "limit": limit, "offset": offset, "facets": _scan_facets(conditions)}
+
+
+def list_scans(project_id: str | None = None, status: str | None = None,
+               limit: int = 100, profile: str | None = None, q: str | None = None,
+               date_from: str | None = None, date_to: str | None = None,
+               offset: int = 0) -> list[dict]:
+    conditions = _scan_conditions(project_id, status, profile, q, date_from, date_to)
+    return _scan_rows(conditions, max(1, min(500, int(limit or 100))),
+                      max(0, int(offset or 0)))
+
+
+def get_scan(scan_id: str, include_detail: bool = True) -> dict | None:
+    row = db.query_one(
+        """SELECT s.*, p.name AS project_name,
+               (SELECT COUNT(*) FROM scan_targets st WHERE st.scan_id = s.id) AS target_count,
+               (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id
+                AND COALESCE(f.status, '') != 'false_positive') AS finding_count
+           FROM scans s JOIN projects p ON p.id = s.project_id WHERE s.id = ?""",
+        (scan_id,),
+    )
+    if not row:
+        return None
+    counts = severity_counts([scan_id]).get(scan_id)
+    conf = confidence_counts([scan_id]).get(scan_id)
+    scan = serialize_scan(row, counts, conf)
+    if not include_detail:
+        return scan
+    scan["steps"] = [serialize_step(r) for r in db.query(
+        "SELECT * FROM scan_steps WHERE scan_id = ? ORDER BY ord, started_at", (scan_id,))]
+    scan["targets"] = [serialize_target(r) for r in db.query(
+        """SELECT t.* FROM targets t JOIN scan_targets st ON st.target_id = t.id
+           WHERE st.scan_id = ? ORDER BY t.created_at""", (scan_id,))]
+    return scan
+
+
+def get_scan_row(scan_id: str) -> dict | None:
+    return db.query_one("SELECT * FROM scans WHERE id = ?", (scan_id,))
+
+
+def load_scan_targets(scan_id: str) -> list[dict]:
+    return db.query(
+        """SELECT t.* FROM targets t JOIN scan_targets st ON st.target_id = t.id
+           WHERE st.scan_id = ? ORDER BY t.created_at""", (scan_id,))
+
+
+def progress_payload(scan_id: str) -> dict | None:
+    scan = db.query_one("SELECT status, progress, error FROM scans WHERE id = ?", (scan_id,))
+    if not scan:
+        return None
+    steps = db.query("SELECT key, status, tool FROM scan_steps WHERE scan_id = ? ORDER BY ord",
+                     (scan_id,))
+    counts = severity_counts([scan_id]).get(scan_id) or _severity_dict()
+    return {"status": scan["status"], "progress": scan["progress"], "error": scan["error"],
+            "steps": [{"key": s["key"], "status": s["status"], "tool": s["tool"]} for s in steps],
+            "severity": counts, "findings": sum(counts.values())}
+
+
+def recover_incomplete() -> None:
+    """A previous process died mid-scan: mark those scans failed, not forever running."""
+    rows = db.query("SELECT id FROM scans WHERE status IN ('queued', 'running')")
+    for row in rows:
+        db.update("scans", row["id"], {
+            "status": "failed", "error": "interrupted by server restart",
+            "finished_at": db.now(), "progress": 100,
+        })
+        db.execute("UPDATE scan_steps SET status = 'failed', error = 'interrupted by server restart' "
+                   "WHERE scan_id = ? AND status IN ('pending', 'running')", (row["id"],))
+    if rows:
+        db.audit("scan.recovered", f"{len(rows)} interrupted scan(s) marked failed")
+
+
+def _step_discovered(summary: Any) -> list:
+    if not isinstance(summary, dict):
+        return []
+    entries = summary.get("discovered_paths")
+    return entries if isinstance(entries, list) else []
+
+
+def discovered_paths(scan_id: str) -> list[dict]:
+    """Aggregate `discovered_paths` recorded in step summaries (deduplicated)."""
+    items: list[dict] = []
+    seen: set[tuple] = set()
+    signatures: set[tuple] = set()
+    rows = db.query("SELECT summary FROM scan_steps WHERE scan_id = ? ORDER BY ord",
+                    (scan_id,))
+    for row in rows:
+        summary = db.loads(row.get("summary"), {})
+        default_host = ""
+        if isinstance(summary, dict):
+            default_host = str(summary.get("host") or summary.get("target")
+                               or summary.get("origin") or "")
+        for entry in _step_discovered(summary):
+            if isinstance(entry, str):
+                entry = {"path": entry}
+            if not isinstance(entry, dict):
+                continue
+            path = str(entry.get("path") or entry.get("url") or "")[:2000]
+            if not path:
+                continue
+            host = str(entry.get("host") or default_host or "")[:300]
+            status = entry.get("status")
+            length = entry.get("length")
+            try:
+                length = int(length) if length is not None and str(length).strip() else None
+            except (TypeError, ValueError):
+                length = None
+            item = {
+                "host": host, "path": path, "status": status, "length": length,
+                "content_type": str(entry.get("content_type") or entry.get("mime")
+                                    or entry.get("type") or "")[:160],
+                "kind": str(entry.get("kind") or "")[:80],
+            }
+            signature = (path, str(status), length, item["content_type"], item["kind"])
+            key = (host, *signature)
+            # A step without host context must not duplicate an entry already
+            # recorded for a concrete host; different hosts keep their own row.
+            if key in seen or (not host and signature in signatures):
+                continue
+            seen.add(key)
+            signatures.add(signature)
+            items.append(item)
+    return items
+
+
+def discovered_paths_count(scan_id: str) -> int:
+    """Sum of `discovered_paths` lengths across a scan's step summaries."""
+    total = 0
+    for row in db.query("SELECT summary FROM scan_steps WHERE scan_id = ?", (scan_id,)):
+        total += len(_step_discovered(db.loads(row.get("summary"), {})))
+    return total
+
+
+def expansion_preview(values: list[str]) -> list[dict]:
+    from .targets import parse_many
+    return [p.to_dict() for p in parse_many(values)]
