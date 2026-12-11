@@ -75,4 +75,9 @@ class NaabuTool(BaseTool):
                    "findings": 0, "duration_s": round(time.monotonic() - started, 2)}
         if result.timed_out:
             summary["timed_out"] = True
+        if result.cancelled:
+            return ToolOutcome(status="cancelled", summary=summary, error="naabu cancelled")
+        if result.exit_code != 0:
+            return ToolOutcome(status="partial" if services else "failed", summary=summary,
+                               error=f"naabu exited with code {result.exit_code}")
         return ToolOutcome(summary=summary)

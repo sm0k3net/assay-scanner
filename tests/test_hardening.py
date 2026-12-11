@@ -1,0 +1,65 @@
+from app.core.executor import ExecutorManager
+from app.core.pipeline import _nmap_port_seed, _propagate_discoveries
+from app.core.scanning import sanitize_options
+from app.core.targets import parse_target
+from app.core.tools.base import ToolContext, ToolTarget
+from app.core.tools.searchsploit import _build_queries
+
+
+class _Log:
+    def write(self, _message):
+        pass
+
+
+def test_small_cidr_includes_all_hosts_including_slash31():
+    assert parse_target("192.0.2.0/31", 10).hosts == ["192.0.2.0", "192.0.2.1"]
+
+
+def test_expanded_range_validates_every_address():
+    parsed = parse_target("169.254.169.254-169.254.169.255", 10)
+    assert not parsed.valid
+    assert "link-local" in (parsed.error or "") or "blocked" in (parsed.error or "")
+
+
+def test_unknown_options_are_not_persisted_and_false_is_not_truthy():
+    options = sanitize_options({"allow_credential_attacks": "false", "password": "secret"})
+    assert options["allow_credential_attacks"] is False
+    assert "password" not in options
+
+
+def test_explicit_docker_mode_never_falls_back_to_host():
+    assert ExecutorManager(mode="docker").backend_for("not-a-real-tool") is None
+
+
+def test_discovery_propagation_is_suffix_and_address_policy_validated():
+    targets = [ToolTarget(host="example.com", kind="domain")]
+    shared = {
+        "subdomains": ["api.example.com", "attacker.example.net"],
+        "resolved_hosts": [{
+            "host": "api.example.com",
+            "a": ["192.0.2.10", "169.254.169.254"],
+        }],
+    }
+    propagated = _propagate_discoveries(targets, shared, 10, _Log())
+    assert [target.host for target in propagated] == [
+        "example.com", "api.example.com", "192.0.2.10"
+    ]
+
+
+def test_naabu_ports_are_seeded_for_nmap():
+    assert _nmap_port_seed({"services": [
+        {"port": 443}, {"port": 22}, {"port": "bad"}, {"port": 443}
+    ]}) == "22,443"
+
+
+def test_searchsploit_queries_keep_service_identity():
+    context = ToolContext(
+        scan_id="s", project_id="p", tool="searchsploit", binary="searchsploit",
+        executor=None, targets=[ToolTarget("192.0.2.10", kind="ip")], workdir=None,
+        remote_dir="/tmp", shared={"services": [{
+            "host": "192.0.2.10", "port": 443,
+            "product": "Apache httpd", "version": "2.4.49",
+        }]},
+    )
+    query = _build_queries(context)[0]
+    assert query[4:6] == ("192.0.2.10", 443)

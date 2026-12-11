@@ -24,6 +24,7 @@ WORDLIST_DIR = DATA_DIR / "wordlists"
 
 HOST = _env("HOST", "127.0.0.1")
 PORT = int(_env("PORT", "8686"))
+API_KEY = str(_env("API_KEY", "") or "").strip()
 
 EXECUTOR_MODE = _env("EXECUTOR", "auto").lower()  # auto|docker|host
 DOCKER_CONTAINER = _env("DOCKER_CONTAINER", "dsh-redteam-kali")

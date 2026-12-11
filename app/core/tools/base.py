@@ -82,6 +82,8 @@ class ToolContext:
         mapped = self.executor.docker.map_host(host)
         if mapped == host:
             return url
+        if ":" in mapped and not mapped.startswith("["):
+            mapped = f"[{mapped}]"
         netloc = mapped
         if parts.port:
             netloc = f"{mapped}:{parts.port}"
@@ -142,6 +144,9 @@ class ToolOutcome:
     artifacts: list[str] = field(default_factory=list)
     ok: bool = True
     error: str | None = None
+    # Adapters may provide a precise lifecycle status. `None` preserves
+    # compatibility with older adapters, whose status is derived from `ok`.
+    status: str | None = None
 
 
 # ----------------------------------------------------------------------- finding

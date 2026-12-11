@@ -234,8 +234,12 @@ class ZapTool(BaseTool):
             "duration_s": round(sum(float(s.get("duration_s") or 0) for s in summaries), 2),
         }
         ok = any(outcome.ok for outcome in outcomes)
+        partial = ok and any(not outcome.ok for outcome in outcomes)
+        if partial:
+            summary["partial"] = True
         error = "; ".join(outcome.error for outcome in outcomes if outcome.error)
-        return ToolOutcome(ok=ok, findings=findings, artifacts=artifacts,
+        return ToolOutcome(ok=ok, status="partial" if partial else ("completed" if ok else "failed"),
+                           findings=findings, artifacts=artifacts,
                            summary=summary, error=error if not ok else "")
 
     def _run_once(self, ctx: ToolContext) -> ToolOutcome:
@@ -356,7 +360,9 @@ class ZapTool(BaseTool):
             return ToolOutcome(ok=False, findings=[], summary=summary,
                                artifacts=artifacts,
                                error="ZAP produced no report for any URL")
-        return ToolOutcome(findings=findings, summary=summary, artifacts=artifacts)
+        return ToolOutcome(status="partial" if failures else "completed",
+                           findings=findings, summary=summary, artifacts=artifacts,
+                           error=f"{failures} URL(s) failed" if failures else None)
 
     # ------------------------------------------------------------------ helpers
     @staticmethod

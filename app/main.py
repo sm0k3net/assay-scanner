@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
@@ -85,6 +86,7 @@ class SecurityHeadersMiddleware:
         (b"x-content-type-options", b"nosniff"),
         (b"referrer-policy", b"no-referrer"),
         (b"x-frame-options", b"DENY"),
+        (b"cache-control", b"no-store"),
     )
 
     def __init__(self, app):
@@ -105,7 +107,38 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
+class ApiKeyMiddleware:
+    """Optional deployment-level API authentication.
+
+    Authentication is disabled only when ASSAY_API_KEY is empty, preserving
+    existing loopback development behavior. Once configured, every API route
+    (including reports and credentials) requires X-API-Key or Bearer auth.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not config.API_KEY:
+            return await self.app(scope, receive, send)
+        path = scope.get("path") or ""
+        if not path.startswith("/api") or path in {"/api/health", "/api/status"}:
+            return await self.app(scope, receive, send)
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        supplied = headers.get(b"x-api-key", b"").decode("utf-8", "ignore").strip()
+        if not supplied:
+            auth = headers.get(b"authorization", b"").decode("utf-8", "ignore")
+            if auth.lower().startswith("bearer "):
+                supplied = auth[7:].strip()
+        if supplied != config.API_KEY:
+            response = JSONResponse({"detail": "authentication required"}, status_code=401,
+                                    headers={"WWW-Authenticate": "Bearer"})
+            return await response(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(ApiKeyMiddleware)
 
 
 app.include_router(status.router, prefix="/api")

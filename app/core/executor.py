@@ -260,7 +260,9 @@ class ExecutorManager:
         if self.mode == "docker":
             if self.docker.running() and self.docker.available(tool):
                 return self.docker
-            return self.host if self.host.available(tool) else None
+            # Explicit backend selection is a safety and reproducibility
+            # boundary: never run a Docker-requested scan on the host.
+            return None
         # auto
         if self.docker.running() and self.docker.available(tool):
             return self.docker

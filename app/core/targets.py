@@ -76,6 +76,8 @@ def _ip_error(ip: ipaddress._BaseAddress) -> str | None:
         return "target is a blocked metadata/reserved address"
     if ip.is_multicast:
         return "multicast addresses cannot be scanned"
+    if ip.is_link_local:
+        return "link-local addresses cannot be scanned"
     if ip.is_unspecified:
         return "unspecified address cannot be scanned"
     if ip.is_loopback and not config.ALLOW_LOCAL_TARGETS:
@@ -119,8 +121,6 @@ def _parse_range(value: str) -> tuple[str, str] | None:
 
 
 def _expand_cidr(network: ipaddress._BaseNetwork, max_hosts: int) -> list[str]:
-    if network.num_addresses <= 2 and network.version == 4:
-        return [str(network.network_address)]
     hosts = []
     for idx, ip in enumerate(network.hosts()):
         if idx >= max_hosts:
@@ -180,28 +180,33 @@ def parse_target(raw: str, max_hosts: int | None = None) -> ParsedTarget:
             net = ipaddress.ip_network(value, strict=False)
         except ValueError:
             return ParsedTarget(original, "cidr", value, "", error="invalid CIDR notation")
-        err = _ip_error(net.network_address)
-        if err:
-            return ParsedTarget(original, "cidr", value, "", error=err)
         if net.num_addresses > max_hosts * 8:
             return ParsedTarget(original, "cidr", str(net), str(net.network_address),
                                 error=f"CIDR too large ({net.num_addresses} addresses); "
                                       f"split it or raise the host limit")
         hosts = _expand_cidr(net, max_hosts)
+        if len(hosts) > max_hosts:
+            return ParsedTarget(original, "cidr", str(net), str(net.network_address),
+                                error=f"CIDR exceeds host limit of {max_hosts}")
+        for host in hosts:
+            err = _ip_error(ipaddress.ip_address(host))
+            if err:
+                return ParsedTarget(original, "cidr", str(net), host, error=err)
         return ParsedTarget(original, "cidr", str(net), str(net.network_address),
-                            hosts=hosts, error=err)
+                            hosts=hosts)
 
     # Range ----------------------------------------------------------------
     rng = _parse_range(value)
     if rng:
         start, end = rng
-        err = _ip_error(ipaddress.ip_address(start))
-        if err:
-            return ParsedTarget(original, "range", value, start, error=err)
         hosts = _expand_range(start, end, max_hosts + 1)
         if len(hosts) > max_hosts:
             return ParsedTarget(original, "range", value, start,
                                 error=f"range exceeds host limit of {max_hosts}")
+        for host in hosts:
+            err = _ip_error(ipaddress.ip_address(host))
+            if err:
+                return ParsedTarget(original, "range", value, host, error=err)
         return ParsedTarget(original, "range", f"{start}-{end}", start, hosts=hosts)
 
     # IP -------------------------------------------------------------------

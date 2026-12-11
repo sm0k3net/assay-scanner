@@ -1,0 +1,103 @@
+# Assay Development Roadmap
+
+## Current milestone: safety, lifecycle, and coverage hardening
+
+Implemented in this milestone:
+
+1. **Execution and lifecycle safety**
+   - Atomic queued-to-running scan claiming.
+   - Queued cancellation cannot resurrect a scan as running.
+   - Explicit tool outcome states, including partial and cancelled execution.
+   - Docker mode fails closed instead of silently falling back to host execution.
+   - Active scan/project deletion is rejected until workers terminate.
+   - Optional `ASSAY_API_KEY` authentication protects API, report, and credential routes.
+   - Scheduled scan options use the same strict sanitization as interactive scans.
+
+2. **Asset and discovery flow**
+   - CIDR/range expansion validates every expanded address.
+   - `/31` networks retain both usable addresses.
+   - Passive subdomains are propagated only when inside an in-scope DNS suffix.
+   - DNS-resolved addresses are revalidated against blocked-address policy.
+   - Naabu-discovered ports seed subsequent Nmap validation.
+   - SearchSploit findings retain the originating service host and port.
+
+3. **Network scanning foundation**
+   - Nmap, Naabu, DNSx, and executor failures now propagate into scan status.
+   - Non-zero exits, cancellation, timeout, and missing output are no longer silently treated as successful zero-result scans.
+   - Port coverage and discovered-service handoff are represented in pipeline summaries.
+
+4. **Web scanning foundation**
+   - ZAP baseline/active two-pass execution reports partial coverage when one pass or URL fails.
+   - Active mode remains explicit and requires the active ZAP script.
+   - ZAP evidence is normalized with host, port, URL, confidence, CWE, references, and remediation.
+
+5. **Finding evaluation foundation**
+   - Findings retain confidence, lifecycle, evidence, CVE/CWE, remediation, and exploit-reference context.
+   - SearchSploit remains correlation-only and never executes an exploit.
+   - Regression tests cover cancellation-related behavior, target validation, option secrecy, discovery propagation, port seeding, and service attribution.
+
+Validation: `114 passed, 1 skipped` in the current test suite.
+
+## Remaining work before production release
+
+The milestone is not a claim of Nessus or Acunetix parity. The following work remains required for a production release.
+
+### Phase A — Multi-user security and authorization
+
+- Replace deployment-wide API-key authentication with users, roles, tenants, and project ACLs.
+- Enforce project ownership on every object access, including findings, assets, reports, credentials, schedules, and logs.
+- Add CSRF protection if cookie sessions are introduced.
+- Store authorization evidence as an engagement record with operator, scope, validity window, and approval history.
+- Prevent scheduled scans from self-authorizing outside an approved engagement.
+- Add secret rotation, API-key hashing, key expiration, and audit-safe authentication events.
+
+### Phase B — Immutable asset graph
+
+- Create scan-time immutable target snapshots.
+- Model root targets, aliases, resolved IPs, services, URLs, API endpoints, and provenance as graph nodes/edges.
+- Persist discovery lineage and scope decisions for every propagated asset.
+- Add graph versioning so retries and reports use the exact same scope.
+- Make findings reference asset and evidence IDs rather than only free-form host strings.
+
+### Phase C — Network assessment depth
+
+- Add explicit TCP coverage profiles: top 100, top 1,000, configured ranges, and full TCP.
+- Add bounded UDP discovery and protocol-specific enumeration.
+- Normalize CPE/product/version evidence from Nmap, banners, and safe probes.
+- Add curated checks for TLS, SMB, RDP, SSH, DNS, SNMP, FTP, databases, Redis, MongoDB, Elasticsearch, Docker, and Kubernetes.
+- Distinguish exposed service, configuration weakness, vulnerability indication, and verified vulnerability.
+- Add safe verification probes with per-check rate limits and rollback-free behavior.
+- Build a local vulnerable-lab corpus and expected-result fixtures.
+
+### Phase D — Web and API DAST
+
+- Add ZAP Automation Framework plans.
+- Add traditional spider, AJAX/browser crawling, JavaScript endpoint extraction, and form discovery.
+- Add OpenAPI import, GraphQL schema discovery, and endpoint inventory.
+- Add authenticated-session support as an explicit, separately authorized capability.
+- Add WebSocket discovery, redirect policy, same-origin enforcement, and per-origin budgets.
+- Separate passive, active, and intrusive findings in both UI and reports.
+- Add DAST coverage metrics: URLs crawled, parameters tested, API operations tested, and failures.
+
+### Phase E — Finding verification and risk
+
+- Build cross-tool deduplication and evidence-merging rules.
+- Add safe validators for high-value findings.
+- Add confidence calibration using evidence source and validation result.
+- Add false-positive workflows and analyst suppression reasons.
+- Add asset criticality, exposure, KEV, EPSS, CVSS, exploit-reference, and business-impact scoring.
+- Prevent partial scans from resolving untested findings.
+- Add remediation verification and regression scans.
+
+### Phase F — Operational scale
+
+- Replace the in-process thread pool with durable workers and a persistent queue.
+- Support pause/resume/retry and crash-safe step checkpoints.
+- Add resource budgets, concurrency controls, rate governance, and worker health.
+- Add tool-version locking and feed/template update management.
+- Add signed reports, SARIF/JSON exports, tickets, notifications, and retention policies.
+- Add metrics, tracing, audit search, and incident-safe logging.
+
+## Product positioning
+
+Assay can become a strong open modular platform for authorized unauthenticated perimeter and web assessment. Nessus/Acunetix comparison should be measured by benchmark coverage, validation accuracy, false-positive rate, scan reproducibility, and operational controls—not by the number of integrated binaries alone.

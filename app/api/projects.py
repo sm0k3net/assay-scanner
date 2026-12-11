@@ -147,6 +147,10 @@ def update_project(project_id: str, payload: ProjectUpdate):
 @router.delete("/projects/{project_id}")
 def delete_project(project_id: str):
     project = _project(project_id)
+    active = db.query_one("SELECT COUNT(*) AS c FROM scans WHERE project_id = ? "
+                          "AND status IN ('queued', 'running')", (project_id,))
+    if int((active or {}).get("c") or 0):
+        raise HTTPException(409, "cannot delete a project with queued or running scans")
     scans = db.query("SELECT id FROM scans WHERE project_id = ?", (project_id,))
     for scan in scans:
         _delete_scan_files(scan["id"])

@@ -23,10 +23,13 @@ class ScanManager:
         self.pool = ThreadPoolExecutor(max_workers=config.MAX_WORKERS,
                                        thread_name_prefix="aegis-scan")
         self.active: set[str] = set()
+        self.futures: dict[str, Any] = {}
         self._lock = threading.Lock()
 
     def submit(self, scan_id: str) -> None:
-        self.pool.submit(self._run, scan_id)
+        future = self.pool.submit(self._run, scan_id)
+        with self._lock:
+            self.futures[scan_id] = future
 
     def _run(self, scan_id: str) -> None:
         with self._lock:
@@ -43,6 +46,7 @@ class ScanManager:
         finally:
             with self._lock:
                 self.active.discard(scan_id)
+                self.futures.pop(scan_id, None)
             clear_cancel(scan_id)
 
     def active_count(self) -> int:
@@ -81,10 +85,21 @@ def request_cancel(scan_id: str) -> bool:
     event.set()
     db.audit("scan.cancel_requested", "operator requested cancellation", scan_id=scan_id)
     if row["status"] == "queued":
-        db.update("scans", scan_id, {"status": "cancelled", "finished_at": db.now(),
-                                     "progress": 100, "error": "cancelled before start"})
-        db.execute("UPDATE scan_steps SET status = 'skipped' WHERE scan_id = ? AND status = 'pending'",
-                   (scan_id,))
+        # A worker may already have been dequeued, so cancellation must win
+        # the queued->running transition atomically or the worker must exit.
+        with db.get_conn() as conn:
+            changed = conn.execute(
+                "UPDATE scans SET status = 'cancelled', finished_at = ?, progress = 100, "
+                "error = ? WHERE id = ? AND status = 'queued'",
+                (db.now(), "cancelled before start", scan_id)).rowcount
+            if changed:
+                conn.execute("UPDATE scan_steps SET status = 'skipped', finished_at = ? "
+                             "WHERE scan_id = ? AND status = 'pending'", (db.now(), scan_id))
+        if changed:
+            with manager._lock:
+                future = manager.futures.get(scan_id)
+            if future is not None:
+                future.cancel()
     return True
 
 
@@ -166,7 +181,16 @@ def sanitize_options(raw: dict | None) -> dict:
             ceiling = 86400 if key in {"tool_timeout", "scan_timeout"} else 3600
             opts[key] = _coerce_int(value, opts.get(key, 60), 1, ceiling)
         elif key in {"sqlmap_forms", "allow_credential_attacks", "hydra_acknowledge"}:
-            opts[key] = bool(value)
+            if isinstance(value, bool):
+                opts[key] = value
+            elif isinstance(value, (int, float)) and value in {0, 1}:
+                opts[key] = bool(value)
+            elif isinstance(value, str) and value.strip().lower() in {"true", "1", "yes", "on"}:
+                opts[key] = True
+            elif isinstance(value, str) and value.strip().lower() in {"false", "0", "no", "off"}:
+                opts[key] = False
+            else:
+                raise ValueError(f"invalid boolean option: {key}")
         elif key in {"hydra_users", "hydra_passwords", "nuclei_tags", "extra_headers"}:
             if isinstance(value, list):
                 opts[key] = [str(v)[:200] for v in value][:100]
@@ -174,14 +198,12 @@ def sanitize_options(raw: dict | None) -> dict:
                 opts[key] = [v.strip() for v in value.splitlines() if v.strip()][:100]
         elif key in {"ffuf_wordlist", "nuclei_severity", "nmap_timing", "user_agent",
                      "nmap_args", "nuclei_args", "ffuf_args", "sqlmap_args", "zap_args",
-                     "nmap_script", "nuclei_templates", "zap_mode"}:
+                     "nmap_script", "nuclei_templates", "zap_mode", "credential_id"}:
             opts[key] = str(value)[:500]
         else:
-            # pass-through unknown scalar options (tool-specific)
-            if isinstance(value, (str, int, float, bool)) or value is None:
-                opts[key] = value
-            elif isinstance(value, list):
-                opts[key] = [str(v)[:200] for v in value][:100]
+            # Unknown options must not be persisted. In particular, this
+            # prevents password/token/private-key values entering scans.options.
+            continue
     if "nmap_ports" in incoming and "ports" not in incoming:
         opts["ports"] = opts["nmap_ports"]
     elif "ports" in incoming and "nmap_ports" not in incoming:

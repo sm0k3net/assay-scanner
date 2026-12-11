@@ -170,8 +170,11 @@ def cancel_scan(scan_id: str):
 
 @router.delete("/scans/{scan_id}")
 def delete_scan(scan_id: str):
-    if not db.query_one("SELECT id FROM scans WHERE id = ?", (scan_id,)):
+    row = db.query_one("SELECT id, status FROM scans WHERE id = ?", (scan_id,))
+    if not row:
         raise HTTPException(404, "scan not found")
+    if row["status"] in {"queued", "running"}:
+        raise HTTPException(409, "cancel the scan and wait for termination before deleting it")
     db.execute("DELETE FROM findings WHERE scan_id = ?", (scan_id,))
     db.execute("DELETE FROM scan_steps WHERE scan_id = ?", (scan_id,))
     db.execute("DELETE FROM scan_targets WHERE scan_id = ?", (scan_id,))

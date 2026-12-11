@@ -134,13 +134,17 @@ def create_schedule(payload: ScheduleCreate) -> dict:
     if not name:
         raise ValueError("schedule name is required")
     interval = _interval(payload.interval_hours)
+    try:
+        safe_options = scanning.sanitize_options(payload.options or {})
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
     schedule_id = db.uid("sch_")
     ts = db.now()
     now = utcnow()
     db.insert("schedules", {
         "id": schedule_id, "project_id": project["id"], "name": name[:120],
         "profile": payload.profile, "target_ids": db.dumps(_clean_list(payload.target_ids)),
-        "tools": db.dumps(_clean_list(payload.tools)), "options": db.dumps(payload.options or {}),
+        "tools": db.dumps(_clean_list(payload.tools)), "options": db.dumps(safe_options),
         "interval_hours": interval, "enabled": 1 if payload.enabled else 0,
         "last_run_at": None,
         "next_run_at": next_run(interval, now) if payload.enabled else None,
@@ -165,7 +169,10 @@ def update_schedule(schedule_id: str, payload) -> dict:
             elif key in {"target_ids", "tools"}:
                 update[key] = db.dumps(_clean_list(data[key]))
             else:
-                update[key] = db.dumps(data[key] or {})
+                try:
+                    update[key] = db.dumps(scanning.sanitize_options(data[key] or {}))
+                except ValueError as exc:
+                    raise ValueError(str(exc)) from exc
     if data.get("interval_hours") is not None:
         update["interval_hours"] = _interval(data["interval_hours"])
     enabled = row.get("enabled")

@@ -170,6 +170,53 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
     return _canonical_web_urls(urls)
 
 
+def _propagate_discoveries(targets: list[ToolTarget], shared: dict,
+                           max_hosts: int, logger: StepLogger) -> list[ToolTarget]:
+    """Extend the immutable stage snapshot with validated discovery results.
+
+    Passive tools are not trusted merely because they produced output. A
+    subdomain must belong to an in-scope DNS suffix and every resolved address
+    is parsed through the same blocked-address policy as user supplied targets.
+    """
+    existing = {t.host.lower() for t in targets}
+    roots = {t.host.lower().rstrip(".") for t in targets if t.kind == "domain"}
+    added: list[ToolTarget] = []
+    for value in shared.get("subdomains") or []:
+        host = str(value or "").strip().lower().rstrip(".")
+        if not host or host in existing or not any(host == root or host.endswith("." + root)
+                                                  for root in roots):
+            continue
+        parsed = parse_target(host, max_hosts=1)
+        if parsed.valid:
+            added.append(ToolTarget(host=host, kind="domain"))
+            existing.add(host)
+    for item in shared.get("resolved_hosts") or []:
+        if not isinstance(item, dict):
+            continue
+        alias = str(item.get("host") or "").strip().lower().rstrip(".")
+        if roots and alias and not any(alias == root or alias.endswith("." + root) for root in roots):
+            continue
+        addresses = []
+        for key in ("a", "aaaa"):
+            values = item.get(key) or []
+            addresses.extend(values if isinstance(values, list) else [values])
+        for address in addresses:
+            parsed = parse_target(str(address), max_hosts=1)
+            if parsed.valid and parsed.host not in existing:
+                added.append(ToolTarget(host=parsed.host, kind="ip", label=alias))
+                existing.add(parsed.host)
+    if added:
+        logger.write(f"validated discovery propagation: {len(added)} new asset(s)")
+    return (targets + added)[:max_hosts]
+
+
+def _nmap_port_seed(shared: dict) -> str:
+    ports = sorted({int(s.get("port")) for s in shared.get("services") or []
+                    if isinstance(s, dict) and str(s.get("port") or "").isdigit()
+                    and 1 <= int(s.get("port")) <= 65535})
+    return ",".join(str(port) for port in ports)
+
+
 def _prepare_steps(scan_id: str, tools: list[str]) -> list[dict]:
     order = sorted(tools, key=lambda t: (PHASE_ORDER.get(
         (get_tool(t).phase if get_tool(t) else "vulnerability-analysis"), 9),
@@ -369,7 +416,8 @@ def _run_integrations(scan_id: str, project_id: str, shared: dict,
 
 
 def _update_progress(scan_id: str, steps: list[dict]) -> None:
-    done = sum(1 for s in steps if s["status"] in {"completed", "failed", "skipped"})
+    done = sum(1 for s in steps if s["status"] in
+               {"completed", "partial", "failed", "skipped", "cancelled"})
     total = max(1, len(steps))
     progress = int(min(99, round(done / total * 100)))
     db.update("scans", scan_id, {"progress": progress})
@@ -400,12 +448,18 @@ def execute_scan(scan_id: str) -> None:
     executor = runtime.get_executor()
     started = time.monotonic()
     deadline = started + int(options.get("scan_timeout", config.SCAN_TIMEOUT))
-    shared: dict = {"urls": [], "services": [], "technologies": [], "subdomains": []}
+    shared: dict = {"urls": [], "services": [], "technologies": [], "subdomains": [],
+                    "resolved_hosts": []}
     targets: list[ToolTarget] = []
     cancel = cancel_event(scan_id)
 
-    db.update("scans", scan_id, {"status": "running", "started_at": db.now(),
-                                 "progress": 1, "error": None})
+    # Claim the queued state atomically. Cancellation can race with executor
+    # dequeue; a cancelled scan must never be resurrected as running.
+    claimed = db.execute(
+        "UPDATE scans SET status = 'running', started_at = ?, progress = 1, error = NULL "
+        "WHERE id = ? AND status = 'queued'", (db.now(), scan_id))
+    if not claimed:
+        return
     db.audit("scan.started", f"tools={','.join(tools)}", scan_id=scan_id,
              project_id=scan["project_id"])
 
@@ -431,6 +485,7 @@ def execute_scan(scan_id: str) -> None:
 
     tools_run = 0
     tools_failed = 0
+    tools_partial = 0
     tools_skipped = 0
     credential_skips = 0
     cancelled = False
@@ -472,11 +527,10 @@ def execute_scan(scan_id: str) -> None:
         summary = {"target_specs": len(load_scan_targets(scan_id)), "hosts": len(targets),
                    "expanded": expanded, "web_urls": len(shared["urls"]),
                    "skipped": skipped_targets}
-        finish_step(scope_step, "completed", summary=summary, log=scope_log)
-
         # Canonicalize once more before tools consume the shared URL list.
         shared["urls"] = _canonical_web_urls(shared.get("urls") or [])
         scope_log.write(f"canonical web endpoints: {len(shared['urls'])}")
+        finish_step(scope_step, "completed", summary=summary, log=scope_log)
 
         # ------------------------------------------------------------ tool steps
         for step in steps[1:-1]:
@@ -515,6 +569,13 @@ def execute_scan(scan_id: str) -> None:
                                                  "output_file": str(tool_log.path)})
             tool_log.write(f"tool={tool.name} backend={detail} targets={len(targets)}")
             merged_options = {**tool.default_options, **options}
+            if step["tool"] in {"nmap", "nmap_vuln"}:
+                discovered_ports = _nmap_port_seed(shared)
+                if discovered_ports:
+                    configured = str(merged_options.get("nmap_ports") or
+                                     merged_options.get("ports") or "")
+                    merged_options["nmap_ports"] = ",".join(
+                        part for part in (configured, discovered_ports) if part)
             profile_cap = PROFILE_TOOL_TIMEOUT.get(scan.get("profile") or "custom", 900)
             try:
                 merged_options["tool_timeout"] = min(
@@ -540,18 +601,29 @@ def execute_scan(scan_id: str) -> None:
                 summary = {**(outcome.summary or {}), "findings": inserted,
                            "findings_raw": len(outcome.findings or []), "duration_s": duration,
                            "backend": detail, "targets": len(targets)}
+                targets = _propagate_discoveries(targets, shared, max_hosts, tool_log)
                 command = " ; ".join(ctx.command_log[-4:]) if ctx.command_log else ""
-                if outcome.ok:
-                    finish_step(step, "completed", summary=summary, findings=inserted,
+                outcome_status = outcome.status or ("completed" if outcome.ok else "failed")
+                if outcome_status not in {"completed", "partial", "failed", "skipped", "cancelled"}:
+                    outcome_status = "failed"
+                if outcome_status == "cancelled":
+                    cancelled = True
+                if outcome_status in {"completed", "partial"}:
+                    tool_log.write(f"{outcome_status} in {duration}s with {inserted} new finding(s)")
+                    finish_step(step, outcome_status, summary=summary, findings=inserted,
                                 command=command, log=tool_log)
                     tools_run += 1
-                    tool_log.write(f"completed in {duration}s with {inserted} new finding(s)")
+                    if outcome_status == "partial":
+                        tools_partial += 1
                 else:
-                    finish_step(step, "failed", summary=summary,
+                    tool_log.write(f"{outcome_status}: {outcome.error}")
+                    finish_step(step, outcome_status, summary=summary,
                                 error=outcome.error or "tool reported failure",
                                 findings=inserted, command=command, log=tool_log)
-                    tools_failed += 1
-                    tool_log.write(f"failed: {outcome.error}")
+                    if outcome_status == "failed":
+                        tools_failed += 1
+                    else:
+                        tools_skipped += 1
             except Exception as exc:
                 duration = round(time.monotonic() - tool_started, 2)
                 tool_log.write(f"exception: {exc}\n{traceback.format_exc()[:4000]}")
@@ -620,9 +692,9 @@ def execute_scan(scan_id: str) -> None:
         elif tools_run == 0 and tools_failed == 0:
             status = "failed"
             error = "no tools could run; check tool availability"
-        elif tools_failed > 0:
+        elif tools_failed > 0 or tools_partial > 0:
             status = "partial"
-            error = f"{tools_failed} tool run(s) failed"
+            error = f"{tools_failed} tool run(s) failed; {tools_partial} partial"
         else:
             status = "completed"
             error = ""
@@ -670,7 +742,8 @@ def execute_scan(scan_id: str) -> None:
             "hosts": len(targets),
             "web_urls": len(shared.get("urls") or []),
             "services": len(shared.get("services") or []),
-            "tools_run": tools_run, "tools_failed": tools_failed, "tools_skipped": tools_skipped,
+            "tools_run": tools_run, "tools_failed": tools_failed,
+            "tools_partial": tools_partial, "tools_skipped": tools_skipped,
             "duration_s": duration,
             "integrations": {"assets": integration_result.get("assets") is not None,
                              "intel": integration_result.get("intel") is not None,

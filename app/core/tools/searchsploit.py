@@ -50,9 +50,9 @@ def _distinctive_tokens(product: str) -> list[str]:
     return tokens
 
 
-def _build_queries(ctx: ToolContext) -> list[tuple[str, str, str, list[str]]]:
-    """Return (query, product, version, product_tokens) from nmap services only."""
-    queries: list[tuple[str, str, str, list[str]]] = []
+def _build_queries(ctx: ToolContext) -> list[tuple[str, str, str, list[str], str, int | None]]:
+    """Return query metadata while retaining originating service identity."""
+    queries: list[tuple[str, str, str, list[str], str, int | None]] = []
     seen: set[str] = set()
     services = ctx.shared.get("services") or []
     if not isinstance(services, list):
@@ -70,11 +70,16 @@ def _build_queries(ctx: ToolContext) -> list[tuple[str, str, str, list[str]]]:
         if not tokens:
             continue
         query = f"{product} {version}"[:MAX_QUERY_LEN].strip()
-        key = query.lower()
+        host = str(service.get("host") or "")[:300]
+        try:
+            port = int(service.get("port")) if service.get("port") is not None else None
+        except (TypeError, ValueError):
+            port = None
+        key = (query.lower(), host.lower(), port)
         if key in seen:
             continue
         seen.add(key)
-        queries.append((query, product, version, tokens))
+        queries.append((query, product, version, tokens, host, port))
         if len(queries) >= MAX_QUERIES:
             break
     return queries
@@ -153,7 +158,7 @@ class SearchsploitTool(BaseTool):
             matched_results = 0
             errors: list[str] = []
 
-            for query, product, version, tokens in queries:
+            for query, product, version, tokens, service_host, service_port in queries:
                 if ctx.cancel() or len(findings) >= MAX_FINDINGS:
                     break
                 elapsed = time.monotonic() - started
@@ -205,7 +210,8 @@ class SearchsploitTool(BaseTool):
                     findings.append(make_finding(
                         name=f"Public exploit available: {title}",
                         severity="medium",
-                        target=str(ctx.targets[0].display()) if ctx.targets else "",
+                        target=service_host or (str(ctx.targets[0].display()) if ctx.targets else ""),
+                        host=service_host, port=service_port, service=product,
                         tool=self.name,
                         phase=self.phase,
                         template_id=f"EDB-{edb_id}",
@@ -265,10 +271,20 @@ class SearchsploitTool(BaseTool):
                         f"Type: {item.get('Type', '')} · Platform: {item.get('Platform', '')}",
                         "Correlation only: the target has not been tested against this exploit.",
                     ])
+                    observation = next((entry for entry in (ctx.shared.get("cves") or [])
+                                        if isinstance(entry, dict) and
+                                        str(entry.get("cve") or "").upper() == cve), {})
+                    service_host = str(observation.get("host") or observation.get("target") or "")
+                    try:
+                        service_port = (int(observation.get("port"))
+                                        if observation.get("port") is not None else None)
+                    except (TypeError, ValueError):
+                        service_port = None
                     findings.append(make_finding(
                         name=f"Public exploit for {cve}: {title}"[:300],
                         severity="medium",
-                        target=str(ctx.targets[0].display()) if ctx.targets else "",
+                        target=service_host or (str(ctx.targets[0].display()) if ctx.targets else ""),
+                        host=service_host, port=service_port, service=product,
                         tool=self.name,
                         phase=self.phase,
                         template_id=f"EDB-{edb_id}",

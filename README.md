@@ -30,7 +30,7 @@ produces client-ready HTML, CSV and PDF reports.
   print-quality PDF with asset inventory, patches/EOL, KEV/EPSS, confidence,
   coverage and limitations.
 - **Dual execution** — tools run on the host, or inside a Kali Docker container
-  (recommended) with automatic per-tool fallback.
+  (recommended); explicit Docker mode never falls back to host execution.
 - **Authorization gate** — a scan cannot be queued without explicit confirmation,
   and the acknowledgement is written to the audit log.
 
@@ -99,6 +99,10 @@ ASSAY_EXECUTOR=host ./run.sh
 
 Missing tools are reported in the UI and skipped per scan — a scan still completes
 with the tools that are available.
+
+For deployments exposed beyond a trusted loopback/reverse-proxy boundary, set
+`ASSAY_API_KEY` and send it as `X-API-Key` or `Authorization: Bearer <key>`.
+Authentication is disabled only when the variable is empty.
 
 ---
 
@@ -270,12 +274,16 @@ Environment variables:
 | `ASSAY_SCAN_TIMEOUT` | `5400` | Per-scan time budget |
 | `ASSAY_ALLOW_LOCAL` | `1` | Permit loopback/lab targets |
 | `ASSAY_REQUIRE_AUTHZ` | `1` | Require per-scan authorization confirmation |
+| `ASSAY_API_KEY` | empty | Optional API authentication key for API, report and credential routes |
 | `ASSAY_CHROME` | auto | Chrome/Chromium binary for PDF |
 
 Runtime executor settings can also be changed in **Settings** (stored in SQLite).
 
-> Assay has no built-in authentication. Keep it bound to loopback or put it behind
-> an authenticating reverse proxy / VPN if you expose it.
+> If `ASSAY_API_KEY` is empty, Assay has no built-in user authentication. Keep it
+> bound to loopback or put it behind an authenticating reverse proxy/VPN.
+
+See [`docs/DEVELOPMENT-ROADMAP.md`](docs/DEVELOPMENT-ROADMAP.md) for the completed
+hardening milestone and remaining production roadmap.
 
 ---
 
@@ -296,7 +304,7 @@ Highlights: `GET /api/dashboard`, `GET/POST /api/projects`,
 Fast unit/API suite (the real-scan test is skipped unless explicitly enabled):
 
 ```bash
-.venv/bin/pytest -q                        # unit + API + parsers + reports + VM (107 passed)
+.venv/bin/pytest -q                        # unit + API + parsers + reports + hardening (114 passed, 1 skipped)
 .venv/bin/pytest tests/test_tool_parsers.py -q
 ```
 
