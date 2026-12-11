@@ -5,6 +5,7 @@ from app.core.targets import parse_target
 from app.core.tools.base import ToolContext, ToolTarget
 from app.core.tools.searchsploit import _build_queries
 from app.core.tools.nmap import NmapTool
+from app.core.service_identity import normalize_service
 
 
 class _Log:
@@ -78,3 +79,19 @@ def test_nmap_named_coverage_profiles_and_udp_transport():
     context.options = {"scan_transport": "udp", "udp_ports": "53,161"}
     argv = NmapTool()._argv(context, ["192.0.2.10"], "")
     assert "-sU" in argv and "U:53,161" in argv
+
+
+def test_service_identity_normalizes_aliases_without_losing_raw_evidence():
+    identity = normalize_service("microsoft-ds", "Microsoft Windows SMB", "", [])
+    assert identity["service"] == "smb"
+    assert identity["service_raw"] == "microsoft-ds"
+    assert identity["product_key"] == ""
+    assert identity["identity_confidence"] == "high"
+
+
+def test_service_identity_uses_cpe_and_product_for_stable_key():
+    identity = normalize_service("ssh", "OpenSSH", "8.2p1", ["cpe:/a:openbsd:openssh:8.2p1"])
+    assert identity["service"] == "ssh"
+    assert identity["product_key"] == "openssh"
+    assert identity["version"] == "8.2p1"
+    assert identity["identity_confidence"] == "high"

@@ -355,6 +355,46 @@ def _step_summaries(scan_id: str) -> list[dict]:
     return summaries
 
 
+def _restore_shared_from_summaries(shared: dict, summaries: list[dict], logger: StepLogger) -> None:
+    """Restore bounded discovery context after a worker/process restart."""
+    services = shared.setdefault("services", [])
+    assets = shared.setdefault("assets", [])
+    seen_services = {(str(row.get("host")), int(row.get("port") or 0),
+                      str(row.get("protocol") or "tcp"))
+                     for row in services if isinstance(row, dict)}
+    seen_assets = {str(row.get("host") or row.get("ip") or "").lower()
+                   for row in assets if isinstance(row, dict)}
+    restored_services = restored_assets = 0
+    for summary in summaries:
+        if not isinstance(summary, dict):
+            continue
+        for row in summary.get("ports") or []:
+            if not isinstance(row, dict) or not row.get("host") or not row.get("port"):
+                continue
+            try:
+                port = int(row["port"])
+            except (TypeError, ValueError):
+                continue
+            key = (str(row["host"]), port, str(row.get("protocol") or "tcp"))
+            if key in seen_services:
+                continue
+            services.append({**row, "port": port})
+            seen_services.add(key)
+            restored_services += 1
+        for row in summary.get("assets") or []:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("host") or row.get("ip") or "").lower()
+            if not key or key in seen_assets:
+                continue
+            assets.append(row)
+            seen_assets.add(key)
+            restored_assets += 1
+    if restored_services or restored_assets:
+        logger.write(f"restored durable discovery context: {restored_assets} asset(s), "
+                     f"{restored_services} service(s)")
+
+
 def _observed_asset_hosts(scan_id: str, shared: dict,
                           summaries: list[dict]) -> set[str]:
     """Distinct hosts observed by the scan (tool summaries, services, findings)."""
@@ -530,6 +570,9 @@ def execute_scan(scan_id: str) -> None:
         # Canonicalize once more before tools consume the shared URL list.
         shared["urls"] = _canonical_web_urls(shared.get("urls") or [])
         scope_log.write(f"canonical web endpoints: {len(shared['urls'])}")
+        # A restarted worker keeps completed step summaries but loses its
+        # in-memory shared context. Rehydrate it before later tools run.
+        _restore_shared_from_summaries(shared, _step_summaries(scan_id), scope_log)
         finish_step(scope_step, "completed", summary=summary, log=scope_log)
 
         # ------------------------------------------------------------ tool steps

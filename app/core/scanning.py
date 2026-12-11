@@ -20,13 +20,28 @@ SCAN_STATUSES = ["queued", "running", "completed", "failed", "partial", "cancell
 
 class ScanManager:
     def __init__(self) -> None:
-        self.pool = ThreadPoolExecutor(max_workers=config.MAX_WORKERS,
-                                       thread_name_prefix="aegis-scan")
+        self.pool = self._new_pool()
         self.active: set[str] = set()
         self.futures: dict[str, Any] = {}
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _new_pool() -> ThreadPoolExecutor:
+        return ThreadPoolExecutor(max_workers=config.MAX_WORKERS,
+                                   thread_name_prefix="aegis-scan")
+
+    def _ensure_pool(self) -> None:
+        # The FastAPI lifespan shuts down the shared manager during tests and
+        # process-local reloads. Recovery must be able to start a fresh pool.
+        if getattr(self.pool, "_shutdown", False):
+            self.pool = self._new_pool()
+
     def submit(self, scan_id: str) -> None:
+        with self._lock:
+            existing = self.futures.get(scan_id)
+            if existing is not None and not existing.done():
+                return
+            self._ensure_pool()
         future = self.pool.submit(self._run, scan_id)
         with self._lock:
             self.futures[scan_id] = future
@@ -618,17 +633,27 @@ def progress_payload(scan_id: str) -> dict | None:
 
 
 def recover_incomplete() -> None:
-    """A previous process died mid-scan: mark those scans failed, not forever running."""
-    rows = db.query("SELECT id FROM scans WHERE status IN ('queued', 'running')")
+    """Requeue interrupted work and submit it after the database is available.
+
+    Completed findings and step summaries remain durable.  A restarted worker
+    may repeat a tool, but fingerprint de-duplication keeps the scan idempotent
+    and avoids silently losing a partially completed assessment.
+    """
+    rows = db.query("SELECT id, status FROM scans WHERE status IN ('queued', 'running')")
+    resumed = 0
     for row in rows:
-        db.update("scans", row["id"], {
-            "status": "failed", "error": "interrupted by server restart",
-            "finished_at": db.now(), "progress": 100,
-        })
-        db.execute("UPDATE scan_steps SET status = 'failed', error = 'interrupted by server restart' "
-                   "WHERE scan_id = ? AND status IN ('pending', 'running')", (row["id"],))
+        if row["status"] == "running":
+            db.update("scans", row["id"], {
+                "status": "queued", "error": "resuming after server restart",
+                "started_at": None, "finished_at": None,
+            })
+            db.execute("UPDATE scan_steps SET status = 'pending', started_at = NULL, "
+                       "finished_at = NULL, error = 'resuming after server restart' "
+                       "WHERE scan_id = ? AND status = 'running'", (row["id"],))
+            resumed += 1
+        manager.submit(row["id"])
     if rows:
-        db.audit("scan.recovered", f"{len(rows)} interrupted scan(s) marked failed")
+        db.audit("scan.recovered", f"{len(rows)} queued scan(s) resubmitted; {resumed} resumed")
 
 
 def _step_discovered(summary: Any) -> list:

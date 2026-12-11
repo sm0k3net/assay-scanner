@@ -32,6 +32,7 @@ from typing import Any, Sequence
 from ... import config
 from .. import eol
 from ..executor import ExecResult
+from ..service_identity import normalize_service
 from .base import BaseTool, ToolContext, ToolOutcome, make_finding, quote, target_hosts
 from .registry import register
 
@@ -272,15 +273,19 @@ def _parse_hosts(xml_text: str, aliases: dict[str, str]) -> list[dict[str, Any]]
             extrainfo = (svc.get("extrainfo") if svc is not None else "") or ""
             cpe = [c.text or "" for c in (svc.findall("cpe") if svc is not None else [])]
             banner = " ".join(part for part in (product, version, extrainfo) if part)
+            identity = normalize_service(service, product, version, cpe, banner)
             ports.append({
                 "port": port_id,
                 "protocol": p.get("protocol", "tcp"),
-                "service": service,
+                "service": identity["service"],
+                "service_raw": identity["service_raw"],
                 "product": product,
+                "product_key": identity["product_key"],
                 "version": version,
                 "extrainfo": extrainfo,
                 "banner": banner[:300],
                 "cpe": cpe,
+                "identity_confidence": identity["identity_confidence"],
                 "scripts": _parse_scripts(p),
             })
         # Preserve the caller/PTR-facing host for compatibility while retaining

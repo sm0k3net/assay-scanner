@@ -16,10 +16,12 @@ produces client-ready HTML, CSV and PDF reports.
 - **Infrastructure VA** — multi-probe host discovery (ICMP, TCP SYN/ACK, UDP),
   `-Pn` fallback for ICMP-filtered hosts, adaptive service/version depth,
   nmap/NSE vulnerability scripts, OS/service inventory, missing-patch detection
-  (nmap vulners + OSV package correlation) and a curated EOL table.
+  (nmap vulners + OSV package correlation), canonical service identity, and a
+  curated EOL table.
 - **Credentialed, read-only SSH inventory** — encrypted credentials, package/OS
   inventory and OSV CVE correlation; secrets are write-only and never logged.
-- **Asset inventory** — unique hosts with OS, services, owner, criticality,
+- **Asset inventory** — unique hosts with OS, normalized services plus raw banner
+  evidence, owner, criticality,
   exposure and per-asset findings, plus an interactive topology graph with
   drag-to-pan, scroll zoom and Mermaid export.
 - **Risk & lifecycle** — CVSS, CISA KEV, EPSS, confidence, false-positive triage,
@@ -231,7 +233,7 @@ Browser (vanilla ES-module SPA, no build step)
    │  JSON + polling
 FastAPI  ── SQLite (WAL) ── data/aegis.db
    │
-   ├── ScanManager (thread pool, cancellation, recovery on restart)
+   ├── ScanManager (thread pool, cancellation, durable requeue/recovery on restart)
    │      └── pipeline: scope → discovery → enumeration → vuln analysis → exploitation → reporting
    │             └── tool adapters (nmap, nuclei, …) ── Executor
    │                                                    ├── Docker exec (Kali container)
@@ -304,7 +306,7 @@ Highlights: `GET /api/dashboard`, `GET/POST /api/projects`,
 Fast unit/API suite (the real-scan test is skipped unless explicitly enabled):
 
 ```bash
-.venv/bin/pytest -q                        # unit + API + parsers + reports + hardening (114 passed, 1 skipped)
+.venv/bin/pytest -q                        # unit + API + parsers + reports + hardening (117 passed, 1 skipped)
 .venv/bin/pytest tests/test_tool_parsers.py -q
 ```
 
@@ -355,7 +357,7 @@ false-positive review in
 | PDF generation fails | Install Chrome/Chromium or set `ASSAY_CHROME`; the HTML report is still available. |
 | Nmap scans are slow | Reduce `ports` (e.g. `-p 1-1000` or top ports) and `nmap_timing`, or split CIDRs. |
 | ZAP takes long / memory | ZAP is capped by `zap_timeout`; use the Quick profile to skip it. |
-| Scan stuck after a crash | Restarting the API marks interrupted scans as failed; queued scans resume. |
+| Scan stuck after a crash | Restarting the API requeues interrupted scans and resubmits them; completed findings and step summaries remain durable and fingerprint-deduplicated. |
 
 ---
 

@@ -36,7 +36,7 @@ Implemented in this milestone:
    - SearchSploit remains correlation-only and never executes an exploit.
    - Regression tests cover cancellation-related behavior, target validation, option secrecy, discovery propagation, port seeding, and service attribution.
 
-Validation: `114 passed, 1 skipped` in the current test suite.
+Validation: `117 passed, 1 skipped` in the current test suite.
 
 ## Remaining work before production release
 
@@ -53,9 +53,9 @@ The milestone is not a claim of Nessus or Acunetix parity. The following work re
 
 ### Phase B — Immutable asset graph
 
-- Create scan-time immutable target snapshots.
+- Create scan-time immutable target snapshots. **Implemented.**
 - Model root targets, aliases, resolved IPs, services, URLs, API endpoints, and provenance as graph nodes/edges.
-- Persist discovery lineage and scope decisions for every propagated asset.
+- Persist discovery lineage and scope decisions for every propagated asset. **Discovery/service context is now rehydrated from durable step summaries after restart.**
 - Add graph versioning so retries and reports use the exact same scope.
 - Make findings reference asset and evidence IDs rather than only free-form host strings.
 
@@ -63,7 +63,7 @@ The milestone is not a claim of Nessus or Acunetix parity. The following work re
 
 - Add explicit TCP coverage profiles: top 100, top 1,000, configured ranges, and full TCP.
 - Add bounded UDP discovery and protocol-specific enumeration.
-- Normalize CPE/product/version evidence from Nmap, banners, and safe probes.
+- Normalize CPE/product/version evidence from Nmap, banners, and safe probes. **Canonical service aliases, product keys, raw evidence, and identity confidence are now persisted.**
 - Add curated checks for TLS, SMB, RDP, SSH, DNS, SNMP, FTP, databases, Redis, MongoDB, Elasticsearch, Docker, and Kubernetes.
 - Distinguish exposed service, configuration weakness, vulnerability indication, and verified vulnerability.
 - Add safe verification probes with per-check rate limits and rollback-free behavior.
@@ -91,7 +91,7 @@ The milestone is not a claim of Nessus or Acunetix parity. The following work re
 
 ### Phase F — Operational scale
 
-- Replace the in-process thread pool with durable workers and a persistent queue.
+- Replace the in-process thread pool with durable workers and a persistent queue. **Current interim behavior: interrupted scans are durably requeued and resubmitted on restart; the in-process pool remains a scale limitation.**
 - Support pause/resume/retry and crash-safe step checkpoints.
 - Add resource budgets, concurrency controls, rate governance, and worker health.
 - Add tool-version locking and feed/template update management.

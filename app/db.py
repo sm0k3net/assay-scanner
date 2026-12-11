@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS assets (
 );
 CREATE TABLE IF NOT EXISTS asset_services (
     id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, port INTEGER, protocol TEXT DEFAULT 'tcp',
-    service TEXT DEFAULT '', product TEXT DEFAULT '', version TEXT DEFAULT '',
+    service TEXT DEFAULT '', service_raw TEXT DEFAULT '', product TEXT DEFAULT '',
+    product_key TEXT DEFAULT '', version TEXT DEFAULT '', identity_confidence TEXT DEFAULT 'low',
     banner TEXT DEFAULT '', cpe TEXT DEFAULT '[]', state TEXT DEFAULT 'open',
     first_seen TEXT, last_seen TEXT, UNIQUE(asset_id, port, protocol)
 );
@@ -251,6 +252,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE findings SET first_seen = created_at WHERE first_seen IS NULL OR first_seen = ''")
     conn.execute("UPDATE findings SET last_seen = created_at WHERE last_seen IS NULL OR last_seen = ''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_asset ON findings(asset_id)")
+
+    service_cols = {r[1] for r in conn.execute("PRAGMA table_info(asset_services)")}
+    for column, ddl in (
+        ("service_raw", "TEXT DEFAULT ''"),
+        ("product_key", "TEXT DEFAULT ''"),
+        ("identity_confidence", "TEXT DEFAULT 'low'"),
+    ):
+        if column not in service_cols:
+            conn.execute(f"ALTER TABLE asset_services ADD COLUMN {column} {ddl}")
 
     project_cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)")}
     for column, ddl in (("owner", "TEXT DEFAULT ''"),

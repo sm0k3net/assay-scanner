@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from .. import db
+from .service_identity import normalize_service
 
 
 def ingest_scan_assets(project_id: str, scan_id: str, shared: dict | None = None,
@@ -179,9 +180,11 @@ def _flat_services(shared: dict | None) -> dict[str, list[dict]]:
             continue
         index.setdefault(host, []).append({
             "port": row.get("port"), "protocol": row.get("protocol") or "tcp",
-            "service": row.get("service") or "", "product": row.get("product") or "",
+            "service": row.get("service") or "", "service_raw": row.get("service_raw") or "",
+            "product": row.get("product") or "", "product_key": row.get("product_key") or "",
             "version": row.get("version") or "", "banner": row.get("banner") or "",
             "cpe": row.get("cpe") or [],
+            "identity_confidence": row.get("identity_confidence") or "",
         })
     return index
 
@@ -242,21 +245,29 @@ def _upsert_asset(project_id: str, scan_id: str, record: dict, host: str,
 def _upsert_service(asset_id: str, service: dict, now: str) -> None:
     protocol = str(service.get("protocol") or "tcp").strip()[:20] or "tcp"
     port = int(service.get("port") or 0)
-    cpe = service.get("cpe") or []
+    identity = normalize_service(service.get("service") or service.get("service_raw"),
+                                 service.get("product"), service.get("version"),
+                                 service.get("cpe"), service.get("banner"))
+    cpe = identity["cpe"]
     if isinstance(cpe, str):
         cpe = [cpe]
     cpe_json = db.dumps([str(item)[:200] for item in cpe if item][:20])
     banner = str(service.get("banner") or "")[:500]
-    product = str(service.get("product") or "")[:200]
-    version = str(service.get("version") or "")[:120]
-    name = str(service.get("service") or "")[:120]
+    product = identity["product_raw"][:200]
+    version = identity["version"][:120]
+    name = identity["service"][:120]
+    service_raw = identity["service_raw"][:120]
+    product_key = identity["product_key"][:120]
+    identity_confidence = identity["identity_confidence"][:20]
     row = db.query_one(
         "SELECT * FROM asset_services WHERE asset_id = ? AND port = ? AND protocol = ?",
         (asset_id, port, protocol))
     if row:
         updates: dict[str, Any] = {"last_seen": now}
-        for column, value in (("service", name), ("product", product),
-                              ("version", version), ("banner", banner)):
+        for column, value in (("service", name), ("service_raw", service_raw),
+                              ("product", product), ("product_key", product_key),
+                              ("version", version), ("identity_confidence", identity_confidence),
+                              ("banner", banner)):
             if value and value != row.get(column):
                 updates[column] = value
         if cpe_json != "[]" and cpe_json != (row.get("cpe") or "[]"):
@@ -267,8 +278,9 @@ def _upsert_service(asset_id: str, service: dict, now: str) -> None:
         return
     db.insert("asset_services", {
         "id": db.uid("svc_"), "asset_id": asset_id, "port": port,
-        "protocol": protocol, "service": name, "product": product,
-        "version": version, "banner": banner, "cpe": cpe_json,
+        "protocol": protocol, "service": name, "service_raw": service_raw,
+        "product": product, "product_key": product_key, "version": version,
+        "identity_confidence": identity_confidence, "banner": banner, "cpe": cpe_json,
         "state": str(service.get("state") or "open")[:20],
         "first_seen": now, "last_seen": now,
     })
