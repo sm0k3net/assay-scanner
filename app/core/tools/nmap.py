@@ -259,6 +259,12 @@ def _parse_hosts(xml_text: str, aliases: dict[str, str]) -> list[dict[str, Any]]
             state = p.find("state")
             if state is None or state.get("state") != "open":
                 continue
+            try:
+                port_id = int(p.get("portid", "0") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not 1 <= port_id <= 65535:
+                continue
             svc = p.find("service")
             service = (svc.get("name") if svc is not None else "") or "unknown"
             product = (svc.get("product") if svc is not None else "") or ""
@@ -267,7 +273,7 @@ def _parse_hosts(xml_text: str, aliases: dict[str, str]) -> list[dict[str, Any]]
             cpe = [c.text or "" for c in (svc.findall("cpe") if svc is not None else [])]
             banner = " ".join(part for part in (product, version, extrainfo) if part)
             ports.append({
-                "port": int(p.get("portid", "0") or 0),
+                "port": port_id,
                 "protocol": p.get("protocol", "tcp"),
                 "service": service,
                 "product": product,
@@ -277,7 +283,10 @@ def _parse_hosts(xml_text: str, aliases: dict[str, str]) -> list[dict[str, Any]]
                 "cpe": cpe,
                 "scripts": _parse_scripts(p),
             })
-        hosts.append({"host": display or ip, "address": ip, "hostnames": hostnames,
+        # Preserve the caller/PTR-facing host for compatibility while retaining
+        # the scanned IP explicitly for identity and asset correlation.
+        hosts.append({"host": display or ip, "display_host": display, "address": ip,
+                      "identity": ip or display, "hostnames": hostnames,
                       "os": os_info, "ports": ports, "host_scripts": host_scripts,
                       "status": (status.get("state") if status is not None else "up")})
     return hosts
@@ -522,6 +531,8 @@ class NmapTool(BaseTool):
     intrusive = False
     default_options = {
         "ports": config.DEFAULT_PORTS,
+        "udp_ports": "53,67,68,69,123,137,138,161,162,500,514,623,1434,1900,4500",
+        "transport": "tcp",
         "top_ports": None,
         "args": "",
         "pn": False,
@@ -584,13 +595,29 @@ class NmapTool(BaseTool):
     def _argv(self, ctx: ToolContext, hosts: list[str], scripts: str,
               *, force_pn: bool = False) -> list[str]:
         ports = str(ctx.tool_opt("ports", config.DEFAULT_PORTS) or "").strip()
+        udp_ports = str(ctx.tool_opt("udp_ports", "53,67,68,69,123,137,138,161,162") or "").strip()
+        transport = str(ctx.tool_opt("transport", ctx.opt("scan_transport", "tcp")) or "tcp").lower()
         top_ports = ctx.tool_opt("top_ports")
+        port_profile = str(ctx.tool_opt("port_profile", ctx.opt("port_profile", "standard")) or "standard").lower()
+        if port_profile == "quick":
+            top_ports = 100
+        elif port_profile in {"top1000", "top-1000"}:
+            top_ports = 1000
+        elif port_profile == "full" and transport != "udp":
+            ports = "1-65535"
+            top_ports = None
+        if transport not in {"tcp", "udp", "both"}:
+            transport = "tcp"
         timing = _timing_value(ctx.tool_opt("timing", 4))
         try:
             intensity = max(0, min(9, int(ctx.tool_opt("version_intensity", 5))))
         except (TypeError, ValueError):
             intensity = 5
         argv = ["-oX", "-", "-sV", "--version-intensity", str(intensity), f"-T{timing}"]
+        if transport == "udp":
+            argv.append("-sU")
+        elif transport == "both":
+            argv += ["-sS", "-sU"]
         try:
             retries = max(1, min(5, int(ctx.tool_opt("max_retries", 1))))
         except (TypeError, ValueError):
@@ -608,8 +635,12 @@ class NmapTool(BaseTool):
             host_timeout = 0
         if host_timeout:
             argv += ["--host-timeout", f"{host_timeout}s"]
-        if top_ports:
+        if top_ports and transport == "tcp":
             argv += ["--top-ports", str(int(top_ports))]
+        elif transport == "udp" and udp_ports:
+            argv += ["-p", f"U:{udp_ports}"]
+        elif transport == "both" and ports and udp_ports:
+            argv += ["-p", f"T:{ports},U:{udp_ports}"]
         elif ports:
             argv += ["-p", ports]
         if force_pn or _truthy(ctx.tool_opt("pn", False)):
@@ -1169,5 +1200,6 @@ class NmapVulnTool(BaseTool):
         summary.update({"findings": len(findings), "assets": [],
                         "mode": "vulnerability-only",
                         "duration_s": summary.get("duration_s", 0.0)})
-        return ToolOutcome(ok=outcome.ok, findings=findings, summary=summary,
-                           error=outcome.error, artifacts=outcome.artifacts)
+        return ToolOutcome(ok=outcome.ok, status=outcome.status, findings=findings,
+                           summary=summary, error=outcome.error,
+                           artifacts=outcome.artifacts)

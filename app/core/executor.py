@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import queue
 import re
+import signal
 import shlex
 import shutil
 import subprocess
@@ -401,10 +402,16 @@ def _pump(proc: subprocess.Popen, started: float, timeout: int,
 def _terminate(proc: subprocess.Popen) -> None:
     try:
         if proc.poll() is None:
-            proc.terminate()
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except (AttributeError, OSError):
+                proc.terminate()
             try:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (AttributeError, OSError):
+                    proc.kill()
     except Exception:
         pass

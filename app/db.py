@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS scans (
     created_at TEXT, started_at TEXT, finished_at TEXT
 );
 CREATE TABLE IF NOT EXISTS scan_targets (
-    scan_id TEXT NOT NULL, target_id TEXT NOT NULL, PRIMARY KEY (scan_id, target_id)
+    scan_id TEXT NOT NULL, target_id TEXT NOT NULL,
+    snapshot_value TEXT DEFAULT '', snapshot_kind TEXT DEFAULT '', snapshot_label TEXT DEFAULT '',
+    PRIMARY KEY (scan_id, target_id)
 );
 CREATE TABLE IF NOT EXISTS scan_steps (
     id TEXT PRIMARY KEY, scan_id TEXT NOT NULL, key TEXT, name TEXT, phase TEXT, tool TEXT,
@@ -201,6 +203,21 @@ def init_db() -> None:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive migrations for databases created by earlier versions."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    scan_target_cols = {r[1] for r in conn.execute("PRAGMA table_info(scan_targets)")}
+    for column, ddl in (("snapshot_value", "TEXT DEFAULT ''"),
+                        ("snapshot_kind", "TEXT DEFAULT ''"),
+                        ("snapshot_label", "TEXT DEFAULT ''")):
+        if column not in scan_target_cols:
+            conn.execute(f"ALTER TABLE scan_targets ADD COLUMN {column} {ddl}")
+    conn.execute("UPDATE scan_targets SET snapshot_value = COALESCE(NULLIF(snapshot_value, ''), "
+                 "(SELECT value FROM targets WHERE targets.id = scan_targets.target_id)) "
+                 "WHERE snapshot_value IS NULL OR snapshot_value = ''")
+    conn.execute("UPDATE scan_targets SET snapshot_kind = COALESCE(NULLIF(snapshot_kind, ''), "
+                 "(SELECT kind FROM targets WHERE targets.id = scan_targets.target_id)) "
+                 "WHERE snapshot_kind IS NULL OR snapshot_kind = ''")
+    conn.execute("UPDATE scan_targets SET snapshot_label = COALESCE(NULLIF(snapshot_label, ''), "
+                 "(SELECT label FROM targets WHERE targets.id = scan_targets.target_id)) "
+                 "WHERE snapshot_label IS NULL OR snapshot_label = ''")
     if "confidence" not in cols:
         conn.execute("ALTER TABLE findings ADD COLUMN confidence TEXT DEFAULT 'likely'")
         conn.execute("UPDATE findings SET confidence = 'informational' "

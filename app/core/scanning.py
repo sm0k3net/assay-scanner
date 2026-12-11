@@ -128,6 +128,9 @@ def default_options() -> dict:
     return {
         "ports": config.DEFAULT_PORTS,
         "nmap_ports": config.DEFAULT_PORTS,
+        "port_profile": "standard",
+        "udp_ports": "53,67,68,69,123,137,138,161,162,500,514,623,1434,1900,4500",
+        "scan_transport": "tcp",
         "rate_limit": config.DEFAULT_RATE,
         "max_hosts": config.MAX_HOSTS,
         "tool_timeout": config.TOOL_TIMEOUT,
@@ -198,8 +201,13 @@ def sanitize_options(raw: dict | None) -> dict:
                 opts[key] = [v.strip() for v in value.splitlines() if v.strip()][:100]
         elif key in {"ffuf_wordlist", "nuclei_severity", "nmap_timing", "user_agent",
                      "nmap_args", "nuclei_args", "ffuf_args", "sqlmap_args", "zap_args",
-                     "nmap_script", "nuclei_templates", "zap_mode", "credential_id"}:
+                     "nmap_script", "nuclei_templates", "zap_mode", "credential_id",
+                     "udp_ports", "port_profile"}:
             opts[key] = str(value)[:500]
+        elif key == "scan_transport":
+            transport = str(value).strip().lower()
+            if transport in {"tcp", "udp", "both"}:
+                opts[key] = transport
         else:
             # Unknown options must not be persisted. In particular, this
             # prevents password/token/private-key values entering scans.options.
@@ -246,6 +254,14 @@ def create_scan(payload: ScanCreate) -> dict:
         raise ValueError("select at least one tool")
 
     options = sanitize_options(payload.options)
+    supplied_options = payload.options or {}
+    if payload.profile == "quick" and "port_profile" not in supplied_options:
+        options["port_profile"] = "quick"
+    elif payload.profile == "deep":
+        if "port_profile" not in supplied_options:
+            options["port_profile"] = "top1000"
+        if "scan_transport" not in supplied_options:
+            options["scan_transport"] = "both"
     credential_id = str(options.get("credential_id") or "").strip()
     if credential_id:
         from .credentials import CredentialError, validate_credential
@@ -274,8 +290,11 @@ def create_scan(payload: ScanCreate) -> dict:
         "authorization_note": (payload.authorization.note or "").strip()[:1000],
         "created_at": created, "started_at": None, "finished_at": None,
     })
-    db.executemany("INSERT INTO scan_targets (scan_id, target_id) VALUES (?, ?)",
-                   [(scan_id, tid) for tid in selected_ids])
+    db.executemany("INSERT INTO scan_targets "
+                   "(scan_id, target_id, snapshot_value, snapshot_kind, snapshot_label) "
+                   "VALUES (?, ?, ?, ?, ?)",
+                   [(scan_id, tid, by_id[tid]["value"], by_id[tid]["kind"],
+                     by_id[tid].get("label") or "") for tid in selected_ids])
     db.audit("scan.created",
              f"profile={payload.profile} tools={','.join(tools)} targets={len(selected_ids)} "
              f"authz=\"{payload.authorization.note[:200]}\"",
@@ -561,8 +580,13 @@ def get_scan(scan_id: str, include_detail: bool = True) -> dict | None:
     scan["steps"] = [serialize_step(r) for r in db.query(
         "SELECT * FROM scan_steps WHERE scan_id = ? ORDER BY ord, started_at", (scan_id,))]
     scan["targets"] = [serialize_target(r) for r in db.query(
-        """SELECT t.* FROM targets t JOIN scan_targets st ON st.target_id = t.id
-           WHERE st.scan_id = ? ORDER BY t.created_at""", (scan_id,))]
+        """SELECT st.target_id AS id, t.project_id,
+                  COALESCE(NULLIF(st.snapshot_kind, ''), t.kind) AS kind,
+                  COALESCE(NULLIF(st.snapshot_value, ''), t.value) AS value,
+                  COALESCE(NULLIF(st.snapshot_label, ''), t.label) AS label,
+                  t.tags, t.created_at
+           FROM scan_targets st LEFT JOIN targets t ON st.target_id = t.id
+           WHERE st.scan_id = ? ORDER BY st.target_id""", (scan_id,))]
     return scan
 
 
@@ -572,8 +596,13 @@ def get_scan_row(scan_id: str) -> dict | None:
 
 def load_scan_targets(scan_id: str) -> list[dict]:
     return db.query(
-        """SELECT t.* FROM targets t JOIN scan_targets st ON st.target_id = t.id
-           WHERE st.scan_id = ? ORDER BY t.created_at""", (scan_id,))
+        """SELECT st.target_id AS id, t.project_id,
+                  COALESCE(NULLIF(st.snapshot_kind, ''), t.kind) AS kind,
+                  COALESCE(NULLIF(st.snapshot_value, ''), t.value) AS value,
+                  COALESCE(NULLIF(st.snapshot_label, ''), t.label) AS label,
+                  t.tags, t.created_at
+           FROM scan_targets st LEFT JOIN targets t ON st.target_id = t.id
+           WHERE st.scan_id = ? ORDER BY st.target_id""", (scan_id,))
 
 
 def progress_payload(scan_id: str) -> dict | None:

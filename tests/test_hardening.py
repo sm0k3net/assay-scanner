@@ -4,6 +4,7 @@ from app.core.scanning import sanitize_options
 from app.core.targets import parse_target
 from app.core.tools.base import ToolContext, ToolTarget
 from app.core.tools.searchsploit import _build_queries
+from app.core.tools.nmap import NmapTool
 
 
 class _Log:
@@ -63,3 +64,17 @@ def test_searchsploit_queries_keep_service_identity():
     )
     query = _build_queries(context)[0]
     assert query[4:6] == ("192.0.2.10", 443)
+
+
+def test_nmap_named_coverage_profiles_and_udp_transport():
+    context = ToolContext(
+        scan_id="s", project_id="p", tool="nmap", binary="nmap", executor=None,
+        targets=[ToolTarget("192.0.2.10", kind="ip")], workdir=None, remote_dir="/tmp",
+        options={"port_profile": "full", "scan_transport": "tcp"},
+    )
+    argv = NmapTool()._argv(context, ["192.0.2.10"], "")
+    assert "-p" in argv and "1-65535" in argv
+
+    context.options = {"scan_transport": "udp", "udp_ports": "53,161"}
+    argv = NmapTool()._argv(context, ["192.0.2.10"], "")
+    assert "-sU" in argv and "U:53,161" in argv
