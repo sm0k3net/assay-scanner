@@ -145,7 +145,21 @@ Tool results are shared across phases: nmap's service table feeds `searchsploit`
 and URL discovery, discovered URLs feed `ffuf`, `nuclei`, `zap` and `sqlmap`, and
 `whatweb` technologies are attached to the scan summary. The initial bounded HTTP
 probe also records same-origin links, scripts and form actions as web endpoint
-inventory; cross-origin links are rejected from propagation.
+inventory; cross-origin links are rejected from propagation. For root web targets,
+the probe also performs bounded GET-only checks for common OpenAPI/Swagger/API-docs
+and GraphQL locations, parses OpenAPI `paths` when available, and records API
+candidates/endpoints in the scope-step summary. No GraphQL query or state-changing
+API operation is submitted by discovery.
+
+### Authenticated web/API assessment
+
+An explicitly authorized scan may provide bounded `extra_headers` values such as
+`Authorization: Bearer ...`, `Cookie: ...`, `X-API-Key: ...`, or `X-Auth-Token: ...`.
+These headers are used by the initial probe and Nuclei (and by ffuf where selected),
+are limited by scan-option sanitization, and are redacted from persisted command
+logs. Assay does not yet implement browser login flows, token refresh, CSRF-aware
+form replay, GraphQL introspection, or complete per-operation API coverage; those
+are separate roadmap capabilities rather than claimed Acunetix parity.
 
 ### Profiles
 

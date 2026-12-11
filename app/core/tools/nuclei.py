@@ -269,6 +269,20 @@ class NucleiTool(BaseTool):
         except (TypeError, ValueError):
             retries = 1
         argv += ["-timeout", str(req_timeout), "-retries", str(retries)]
+        # Session material is operator-supplied and only used for this scan.
+        # Keep values out of command logs and accept only the headers needed by
+        # authenticated web/API assessment.
+        for raw_header in ctx.tool_opt("extra_headers", []) or []:
+            text = str(raw_header or "")
+            if ":" not in text:
+                continue
+            name, value = text.split(":", 1)
+            name = name.strip()
+            if name.lower() not in {"authorization", "cookie", "x-api-key", "x-auth-token"}:
+                continue
+            value = value.strip()[:2000]
+            if value:
+                argv += ["-H", f"{name}: {value}"]
         if str(ctx.tool_opt("dast", "") or "").strip().lower() in {"1", "true", "yes", "on"}:
             argv.append("-dast")
         if template_dir:

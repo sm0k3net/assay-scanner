@@ -96,7 +96,23 @@ class ToolContext:
             on_line: Callable[[str], bool | None] | None = None,
             stdin: bytes | None = None, env: dict | None = None,
             cwd: str | None = None) -> ExecResult:
-        self.command_log.append(" ".join(str(a) for a in argv))
+        # Nuclei and similar tools accept session headers as command arguments.
+        # Keep the diagnostic command useful without persisting secret material.
+        displayed: list[str] = []
+        redact_next = False
+        for value in argv:
+            text = str(value)
+            if redact_next:
+                if ":" in text:
+                    name = text.split(":", 1)[0]
+                    text = f"{name}: ***"
+                else:
+                    text = "***"
+                redact_next = False
+            elif text in {"-H", "--header", "--headers"}:
+                redact_next = True
+            displayed.append(text)
+        self.command_log.append(" ".join(displayed))
         return self.executor.run(self.binary, list(argv), timeout or self.timeout(),
                                  on_line=on_line, stdin=stdin, env=env, cwd=cwd,
                                  should_cancel=self._cancel)

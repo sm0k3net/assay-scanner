@@ -6,6 +6,7 @@ from app.core.tools.base import ToolContext, ToolTarget
 from app.core.tools.searchsploit import _build_queries
 from app.core.tools.nmap import NmapTool, _configuration_entries
 from app.core.tools.base import make_finding
+from app.core.tools.nuclei import NucleiTool
 from app.core.service_identity import normalize_service
 
 
@@ -116,3 +117,27 @@ def test_finding_contract_exposes_validation_metadata():
                            validation_method="read-only probe")
     assert finding["validation_status"] == "validated"
     assert finding["validation_method"] == "read-only probe"
+
+
+def test_authenticated_headers_are_passed_to_nuclei_but_redacted_in_command_log():
+    context = ToolContext(
+        scan_id="s", project_id="p", tool="nuclei", binary="nuclei", executor=None,
+        targets=[ToolTarget("example.com", kind="domain")], workdir=None,
+        remote_dir="/tmp", options={"extra_headers": [
+            "Authorization: Bearer test-secret", "Cookie: session=test-cookie",
+        ]},
+    )
+    argv = NucleiTool()._argv(context, "/tmp/targets", "-no-update-check", None)
+    assert "Authorization: Bearer test-secret" in argv
+    assert "Cookie: session=test-cookie" in argv
+
+    class Executor:
+        def run(self, *args, **kwargs):
+            return None
+        def backend_for(self, _binary):
+            return None
+
+    context.executor = Executor()
+    context.run(["-H", "Authorization: Bearer test-secret"])
+    assert "test-secret" not in context.command_log[-1]
+    assert "Authorization: ***" in context.command_log[-1]

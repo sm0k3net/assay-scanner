@@ -148,6 +148,14 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
     try:
         import httpx
         headers = {"User-Agent": options.get("user_agent", "Assay/1.0")}
+        for raw_header in options.get("extra_headers") or []:
+            text = str(raw_header or "")
+            if ":" not in text:
+                continue
+            name, value = text.split(":", 1)
+            name = name.strip()
+            if name.lower() in {"authorization", "cookie", "x-api-key", "x-auth-token"}:
+                headers[name] = value.strip()[:2000]
         with httpx.Client(verify=False, follow_redirects=True, timeout=6.0,
                           headers=headers) as client:
             for url in candidates:
@@ -163,10 +171,10 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
                     if "html" in content_type and shared is not None:
                         origin = urlsplit(final)
                         body = resp.text[:256_000]
-                        candidates = re.findall(
+                        raw_links = re.findall(
                             r"(?:href|src|action)\s*=\s*[\"']([^\"'#]+)", body,
                             flags=re.I)
-                        for raw in candidates:
+                        for raw in raw_links:
                             candidate = urljoin(final, raw.strip())
                             parsed = urlsplit(candidate)
                             if parsed.scheme not in {"http", "https"}:
@@ -180,6 +188,38 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
                                     "host": origin.hostname or "", "path": parsed.path or "/",
                                     "url": canonical, "kind": "link-or-form",
                                 })
+                        # API documentation and GraphQL discovery is GET-only and
+                        # bounded. Never submit queries or mutate application state.
+                        if (origin.path or "/") in {"", "/"} and len(endpoints) < 200:
+                            common_api_paths = (
+                                "/openapi.json", "/swagger.json", "/api-docs",
+                                "/v3/api-docs", "/graphql",
+                            )
+                            for api_path in common_api_paths:
+                                api_url = urljoin(final, api_path)
+                                try:
+                                    api_resp = client.get(api_url)
+                                except Exception:
+                                    continue
+                                if api_resp.status_code >= 400:
+                                    continue
+                                api_record = {"url": api_url, "status": api_resp.status_code,
+                                              "kind": "api-candidate", "paths": []}
+                                try:
+                                    document = api_resp.json()
+                                except (ValueError, TypeError):
+                                    document = None
+                                if isinstance(document, dict) and isinstance(document.get("paths"), dict):
+                                    for path in list(document["paths"])[:300]:
+                                        if not str(path).startswith("/"):
+                                            continue
+                                        endpoint = urljoin(api_url, str(path))
+                                        if endpoint not in endpoints and len(endpoints) < 400:
+                                            endpoints.append(endpoint)
+                                        api_record["paths"].append(str(path)[:500])
+                                if api_url not in endpoints and len(endpoints) < 400:
+                                    endpoints.append(api_url)
+                                shared.setdefault("api_specs", []).append(api_record)
                 except Exception as exc:
                     logger.write(f"web probe: {url} unreachable ({type(exc).__name__})")
     except ImportError:  # pragma: no cover
@@ -198,6 +238,12 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
                 if endpoint not in shared_urls:
                     shared_urls.append(endpoint)
         shared["web_endpoints"] = discovered[:200]
+        shared.setdefault("api_endpoints", [])
+        for endpoint in endpoints:
+            if any(token in endpoint.lower() for token in ("openapi", "swagger", "api-docs",
+                                                            "graphql", "/api/")):
+                if endpoint not in shared["api_endpoints"]:
+                    shared["api_endpoints"].append(endpoint)
     return _canonical_web_urls(urls + endpoints)
 
 
@@ -416,6 +462,8 @@ def _restore_shared_from_summaries(shared: dict, summaries: list[dict], logger: 
     assets = shared.setdefault("assets", [])
     urls = shared.setdefault("urls", [])
     endpoints = shared.setdefault("web_endpoints", [])
+    api_endpoints = shared.setdefault("api_endpoints", [])
+    api_specs = shared.setdefault("api_specs", [])
     seen_services = {(str(row.get("host")), int(row.get("port") or 0),
                       str(row.get("protocol") or "tcp"))
                      for row in services if isinstance(row, dict)}
@@ -458,6 +506,12 @@ def _restore_shared_from_summaries(shared: dict, summaries: list[dict], logger: 
             if not any(isinstance(item, dict) and item.get("url") == url
                        for item in endpoints) and len(endpoints) < 200:
                 endpoints.append(row)
+        for row in summary.get("api_specs") or []:
+            if isinstance(row, dict) and row.get("url") not in api_specs:
+                api_specs.append(row)
+        for url in summary.get("api_endpoints") or []:
+            if isinstance(url, str) and url not in api_endpoints:
+                api_endpoints.append(url)
     if restored_services or restored_assets:
         logger.write(f"restored durable discovery context: {restored_assets} asset(s), "
                      f"{restored_services} service(s)")
@@ -557,7 +611,8 @@ def execute_scan(scan_id: str) -> None:
     started = time.monotonic()
     deadline = started + int(options.get("scan_timeout", config.SCAN_TIMEOUT))
     shared: dict = {"urls": [], "services": [], "technologies": [], "subdomains": [],
-                    "resolved_hosts": [], "web_endpoints": []}
+                    "resolved_hosts": [], "web_endpoints": [], "api_endpoints": [],
+                    "api_specs": []}
     targets: list[ToolTarget] = []
     cancel = cancel_event(scan_id)
 
@@ -636,6 +691,8 @@ def execute_scan(scan_id: str) -> None:
                    "expanded": expanded, "web_urls": len(shared["urls"]),
                    "web_endpoints": (shared.get("web_endpoints") or [])[:200],
                    "web_endpoint_count": len(shared.get("web_endpoints") or []),
+                   "api_endpoints": (shared.get("api_endpoints") or [])[:200],
+                   "api_specs": (shared.get("api_specs") or [])[:50],
                    "skipped": skipped_targets}
         # Canonicalize once more before tools consume the shared URL list.
         shared["urls"] = _canonical_web_urls(shared.get("urls") or [])

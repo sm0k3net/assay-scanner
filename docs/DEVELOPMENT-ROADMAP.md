@@ -66,18 +66,18 @@ The milestone is not a claim of Nessus or Acunetix parity. The following work re
 - Normalize CPE/product/version evidence from Nmap, banners, and safe probes. **Canonical service aliases, product keys, raw evidence, and identity confidence are now persisted.**
 - Add curated checks for TLS, SMB, RDP, SSH, DNS, SNMP, FTP, databases, Redis, MongoDB, Elasticsearch, Docker, and Kubernetes. **The first safe NSE set now covers TLS ciphers, SSH algorithms, SMB signing/protocols, DNS recursion, anonymous FTP, HTTP methods, and SNMP inventory.**
 - Distinguish exposed service, configuration weakness, vulnerability indication, and verified vulnerability. **Findings now persist `validation_status` (`observed`, `correlated`, `validated`, or `not_applicable`) and `validation_method`.**
-- Add safe verification probes with per-check rate limits and rollback-free behavior.
+- Add safe verification probes with per-check rate limits and rollback-free behavior. **Nmap safe NSE checks, read-only HTTP probing, and tool-specific validation metadata are implemented; protocol-specific active validators remain a priority.**
 - Build a local vulnerable-lab corpus and expected-result fixtures.
 
 ### Phase D — Web and API DAST
 
-- Add ZAP Automation Framework plans.
+- Add ZAP Automation Framework plans. **The adapter supports baseline/active/two-pass modes; a first-class persisted Automation Framework plan is still pending.**
 - Add traditional spider, AJAX/browser crawling, JavaScript endpoint extraction, and form discovery. **The initial same-origin HTTP probe now inventories bounded links, scripts, and form actions for downstream tools.**
-- Add OpenAPI import, GraphQL schema discovery, and endpoint inventory.
-- Add authenticated-session support as an explicit, separately authorized capability.
+- Add OpenAPI import, GraphQL schema discovery, and endpoint inventory. **Bounded GET-only discovery now checks common OpenAPI/Swagger/API-docs and GraphQL locations, parses OpenAPI `paths`, and persists API candidates/endpoints in step summaries. GraphQL introspection and schema-aware operation testing remain pending.**
+- Add authenticated-session support as an explicit, separately authorized capability. **Operator-supplied `extra_headers` are bounded, accepted for the initial probe, ffuf, and Nuclei, and redacted from command logs; cookie lifecycle/login-flow capture and per-origin session isolation remain pending.**
 - Add WebSocket discovery, redirect policy, same-origin enforcement, and per-origin budgets.
 - Separate passive, active, and intrusive findings in both UI and reports.
-- Add DAST coverage metrics: URLs crawled, parameters tested, API operations tested, and failures.
+- Add DAST coverage metrics: URLs crawled, parameters tested, API operations tested, and failures. **Current summaries expose bounded web/API endpoint inventories; complete per-operation and parameter coverage accounting is still pending.**
 
 ### Phase E — Finding verification and risk
 
