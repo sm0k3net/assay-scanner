@@ -16,8 +16,8 @@ produces client-ready HTML, CSV and PDF reports.
 - **Infrastructure VA** — multi-probe host discovery (ICMP, TCP SYN/ACK, UDP),
   `-Pn` fallback for ICMP-filtered hosts, adaptive service/version depth,
   nmap/NSE vulnerability scripts, OS/service inventory, missing-patch detection
-  (nmap vulners + OSV package correlation), canonical service identity, and a
-  curated EOL table.
+  (nmap vulners + OSV package correlation), canonical service identity, safe
+  TLS/SMB/SSH/DNS/FTP/HTTP configuration checks, and a curated EOL table.
 - **Credentialed, read-only SSH inventory** — encrypted credentials, package/OS
   inventory and OSV CVE correlation; secrets are write-only and never logged.
 - **Asset inventory** — unique hosts with OS, normalized services plus raw banner
@@ -25,7 +25,7 @@ produces client-ready HTML, CSV and PDF reports.
   exposure and per-asset findings, plus an interactive topology graph with
   drag-to-pan, scroll zoom and Mermaid export.
 - **Risk & lifecycle** — CVSS, CISA KEV, EPSS, confidence, false-positive triage,
-  owner/due dates and verified-fixed workflow.
+  owner/due dates, validation status/method, and verified-fixed workflow.
 - **Schedules & deltas** — recurring authorized scans with new/recurring/
   resolved/untested tracking; partial coverage never auto-closes a finding.
 - **Reports** — self-contained professional HTML, Excel-friendly CSV, and a
@@ -143,7 +143,9 @@ Target parsing rules:
 
 Tool results are shared across phases: nmap's service table feeds `searchsploit`
 and URL discovery, discovered URLs feed `ffuf`, `nuclei`, `zap` and `sqlmap`, and
-`whatweb` technologies are attached to the scan summary.
+`whatweb` technologies are attached to the scan summary. The initial bounded HTTP
+probe also records same-origin links, scripts and form actions as web endpoint
+inventory; cross-origin links are rejected from propagation.
 
 ### Profiles
 
@@ -199,6 +201,8 @@ Assets are de-duplicated per project and host, services per port/protocol, with
 OS/version/owner/criticality/exposure. Missing patches come from two sources:
 
 - nmap `vulners` for exposed services (likely);
+- safe Nmap NSE configuration checks for TLS ciphers, SSH algorithms, SMB
+  signing/protocols, DNS recursion, anonymous FTP and HTTP methods;
 - read-only SSH package inventory correlated with OSV.dev advisories (confirmed,
   includes installed and fixed versions).
 

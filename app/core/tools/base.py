@@ -174,7 +174,9 @@ def make_finding(name: str, severity: str = "info", *, target: str = "", host: s
                  cve: str = "", cwe: str = "", owasp: str = "",
                  description: str = "", evidence: str = "", remediation: str = "",
                  refs: list[str] | None = None, fingerprint: str = "",
-                 confidence: str = "likely", raw: dict | None = None) -> dict:
+                 confidence: str = "likely", raw: dict | None = None,
+                 validation_status: str = "observed",
+                 validation_method: str = "") -> dict:
     finding = {
         "name": (name or "Unnamed finding").strip()[:300],
         "severity": normalize_severity(severity),
@@ -189,6 +191,10 @@ def make_finding(name: str, severity: str = "info", *, target: str = "", host: s
         "status": "open", "fingerprint": fingerprint or "",
         "confidence": (confidence if confidence in {"confirmed", "likely", "informational"}
                        else "likely"),
+        "validation_status": (validation_status if validation_status in
+                               {"observed", "correlated", "validated", "not_applicable"}
+                               else "observed"),
+        "validation_method": (validation_method or "")[:160],
     }
     if raw:
         finding["raw"] = raw

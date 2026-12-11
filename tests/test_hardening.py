@@ -4,7 +4,8 @@ from app.core.scanning import sanitize_options
 from app.core.targets import parse_target
 from app.core.tools.base import ToolContext, ToolTarget
 from app.core.tools.searchsploit import _build_queries
-from app.core.tools.nmap import NmapTool
+from app.core.tools.nmap import NmapTool, _configuration_entries
+from app.core.tools.base import make_finding
 from app.core.service_identity import normalize_service
 
 
@@ -95,3 +96,23 @@ def test_service_identity_uses_cpe_and_product_for_stable_key():
     assert identity["product_key"] == "openssh"
     assert identity["version"] == "8.2p1"
     assert identity["identity_confidence"] == "high"
+
+
+def test_safe_nse_configuration_check_requires_explicit_evidence():
+    record = {"host": "192.0.2.10", "ports": [{
+        "port": 445, "protocol": "tcp", "service": "smb",
+        "scripts": [{"id": "smb2-security-mode",
+                      "output": "message signing enabled but not required",
+                      "tables": []}],
+    }]}
+    entries = _configuration_entries(record)
+    assert len(entries) == 1
+    assert entries[0]["severity"] == "medium"
+    assert "not required" in entries[0]["evidence"]
+
+
+def test_finding_contract_exposes_validation_metadata():
+    finding = make_finding("safe check", validation_status="validated",
+                           validation_method="read-only probe")
+    assert finding["validation_status"] == "validated"
+    assert finding["validation_method"] == "read-only probe"

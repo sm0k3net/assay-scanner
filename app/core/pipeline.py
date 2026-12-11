@@ -6,10 +6,11 @@ analysis -> verification/exploitation -> reporting.
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 import traceback
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from .. import config, db
 from . import delta, runtime
@@ -130,7 +131,7 @@ def _canonical_web_urls(urls: list[str]) -> list[str]:
 
 
 def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger,
-                    should_cancel=None) -> list[str]:
+                    should_cancel=None, shared: dict | None = None) -> list[str]:
     """Best-effort liveness probe from the Assay host (not the scan container)."""
     candidates: list[str] = []
     for target in targets:
@@ -142,6 +143,8 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
     if not candidates:
         return []
     urls: list[str] = []
+    discovered: list[dict] = []
+    endpoints: list[str] = []
     try:
         import httpx
         headers = {"User-Agent": options.get("user_agent", "Assay/1.0")}
@@ -156,6 +159,27 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
                     final = str(resp.url)
                     urls.append(final)
                     logger.write(f"web probe: {url} -> {resp.status_code} {final}")
+                    content_type = resp.headers.get("content-type", "").lower()
+                    if "html" in content_type and shared is not None:
+                        origin = urlsplit(final)
+                        body = resp.text[:256_000]
+                        candidates = re.findall(
+                            r"(?:href|src|action)\s*=\s*[\"']([^\"'#]+)", body,
+                            flags=re.I)
+                        for raw in candidates:
+                            candidate = urljoin(final, raw.strip())
+                            parsed = urlsplit(candidate)
+                            if parsed.scheme not in {"http", "https"}:
+                                continue
+                            if parsed.hostname != origin.hostname or parsed.port != origin.port:
+                                continue
+                            canonical = candidate.split("#", 1)[0]
+                            if canonical not in endpoints and len(endpoints) < 200:
+                                endpoints.append(canonical)
+                                discovered.append({
+                                    "host": origin.hostname or "", "path": parsed.path or "/",
+                                    "url": canonical, "kind": "link-or-form",
+                                })
                 except Exception as exc:
                     logger.write(f"web probe: {url} unreachable ({type(exc).__name__})")
     except ImportError:  # pragma: no cover
@@ -167,7 +191,14 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
         for target in targets:
             if target.kind == "domain":
                 urls.extend([f"https://{target.host}/", f"http://{target.host}/"])
-    return _canonical_web_urls(urls)
+    if shared is not None:
+        shared_urls = shared.setdefault("urls", [])
+        if isinstance(shared_urls, list):
+            for endpoint in endpoints:
+                if endpoint not in shared_urls:
+                    shared_urls.append(endpoint)
+        shared["web_endpoints"] = discovered[:200]
+    return _canonical_web_urls(urls + endpoints)
 
 
 def _propagate_discoveries(targets: list[ToolTarget], shared: dict,
@@ -273,6 +304,28 @@ def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
             if enrich_finding is not None:
                 finding = enrich_finding(finding)
             finding["severity"] = normalize_severity(finding.get("severity"))
+            tool_name = str(finding.get("tool") or "").lower()
+            if not finding.get("validation_status") or (
+                    finding.get("validation_status") == "observed" and tool_name in {
+                        "ffuf", "sqlmap", "ssh_inventory", "nmap", "nmap_vuln", "nuclei",
+                        "searchsploit", "zap", "nikto"}):
+                finding["validation_status"] = (
+                    "validated" if tool_name in {"ffuf", "sqlmap", "ssh_inventory"}
+                    else "correlated" if tool_name in {"nmap", "nmap_vuln", "nuclei",
+                                                       "searchsploit", "zap", "nikto"}
+                    else "observed"
+                )
+                finding["validation_method"] = {
+                    "ffuf": "HTTP response body and baseline comparison",
+                    "sqlmap": "sqlmap confirmation output",
+                    "ssh_inventory": "authenticated read-only package inventory",
+                    "nmap": "Nmap version/NSE observation",
+                    "nmap_vuln": "Nmap NSE vulnerability correlation",
+                    "nuclei": "Nuclei matcher and extracted evidence",
+                    "zap": "OWASP ZAP alert evidence",
+                    "nikto": "Nikto response observation",
+                    "searchsploit": "ExploitDB correlation only",
+                }.get(tool_name, "")
             fingerprint = _fingerprint(finding)
             if fingerprint in existing:
                 continue
@@ -304,6 +357,8 @@ def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
                 "remediation": (finding.get("remediation") or "")[:4000],
                 "refs": db.dumps(finding.get("refs") or []), "status": "open",
                 "fingerprint": fingerprint, "confidence": finding.get("confidence") or "likely",
+                "validation_status": str(finding.get("validation_status") or "observed")[:30],
+                "validation_method": str(finding.get("validation_method") or "")[:160],
                 "created_at": now,
                 # ---- v3 columns supplied by nmap / ssh_inventory / assets ----
                 "asset_id": str(finding.get("asset_id") or "")[:80],
@@ -359,6 +414,8 @@ def _restore_shared_from_summaries(shared: dict, summaries: list[dict], logger: 
     """Restore bounded discovery context after a worker/process restart."""
     services = shared.setdefault("services", [])
     assets = shared.setdefault("assets", [])
+    urls = shared.setdefault("urls", [])
+    endpoints = shared.setdefault("web_endpoints", [])
     seen_services = {(str(row.get("host")), int(row.get("port") or 0),
                       str(row.get("protocol") or "tcp"))
                      for row in services if isinstance(row, dict)}
@@ -390,6 +447,17 @@ def _restore_shared_from_summaries(shared: dict, summaries: list[dict], logger: 
             assets.append(row)
             seen_assets.add(key)
             restored_assets += 1
+        for row in summary.get("web_endpoints") or []:
+            if not isinstance(row, dict):
+                continue
+            url = str(row.get("url") or "").strip()
+            if not url:
+                continue
+            if url not in urls and len(urls) < 400:
+                urls.append(url)
+            if not any(isinstance(item, dict) and item.get("url") == url
+                       for item in endpoints) and len(endpoints) < 200:
+                endpoints.append(row)
     if restored_services or restored_assets:
         logger.write(f"restored durable discovery context: {restored_assets} asset(s), "
                      f"{restored_services} service(s)")
@@ -489,7 +557,7 @@ def execute_scan(scan_id: str) -> None:
     started = time.monotonic()
     deadline = started + int(options.get("scan_timeout", config.SCAN_TIMEOUT))
     shared: dict = {"urls": [], "services": [], "technologies": [], "subdomains": [],
-                    "resolved_hosts": []}
+                    "resolved_hosts": [], "web_endpoints": []}
     targets: list[ToolTarget] = []
     cancel = cancel_event(scan_id)
 
@@ -561,11 +629,13 @@ def execute_scan(scan_id: str) -> None:
             finish_step(scope_step, "failed", error="no valid targets after expansion",
                         log=scope_log)
             raise RuntimeError("no valid targets after expansion")
-        shared["urls"] = _probe_web_urls(targets, options, scope_log, cancel.is_set)
+        shared["urls"] = _probe_web_urls(targets, options, scope_log, cancel.is_set, shared)
         if shared["urls"]:
             scope_log.write(f"live web endpoints: {len(shared['urls'])}")
         summary = {"target_specs": len(load_scan_targets(scan_id)), "hosts": len(targets),
                    "expanded": expanded, "web_urls": len(shared["urls"]),
+                   "web_endpoints": (shared.get("web_endpoints") or [])[:200],
+                   "web_endpoint_count": len(shared.get("web_endpoints") or []),
                    "skipped": skipped_targets}
         # Canonicalize once more before tools consume the shared URL list.
         shared["urls"] = _canonical_web_urls(shared.get("urls") or [])

@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS findings (
     cve TEXT DEFAULT '', cwe TEXT DEFAULT '', owasp TEXT DEFAULT '', description TEXT DEFAULT '',
     evidence TEXT DEFAULT '', remediation TEXT DEFAULT '', refs TEXT DEFAULT '[]',
     status TEXT DEFAULT 'open', fingerprint TEXT DEFAULT '', created_at TEXT,
-    confidence TEXT DEFAULT 'likely',
+    confidence TEXT DEFAULT 'likely', validation_status TEXT DEFAULT 'observed',
+    validation_method TEXT DEFAULT '',
     owner TEXT DEFAULT '', due_date TEXT DEFAULT '', asset_id TEXT DEFAULT '',
     kev INTEGER DEFAULT 0, epss REAL, risk_score REAL, cvss_vector TEXT DEFAULT '',
     fixed_version TEXT DEFAULT '', eol INTEGER DEFAULT 0,
@@ -246,6 +247,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("acceptance_ref", "TEXT DEFAULT ''"),
         ("acceptance_expires", "TEXT DEFAULT ''"),
         ("acceptance_approved_by", "TEXT DEFAULT ''"),
+        ("validation_status", "TEXT DEFAULT 'observed'"),
+        ("validation_method", "TEXT DEFAULT ''"),
     ):
         if column not in finding_cols:
             conn.execute(f"ALTER TABLE findings ADD COLUMN {column} {ddl}")

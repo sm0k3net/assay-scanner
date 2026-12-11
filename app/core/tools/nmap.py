@@ -43,6 +43,10 @@ MAX_OTHER_SCRIPT_FINDINGS = 30
 MAX_EOL_FINDINGS = 20
 MAX_SCRIPT_OUTPUT = 4000
 MAX_OTHER_SCRIPT_OUTPUT = 2000
+SAFE_NETWORK_SCRIPTS = (
+    "vulners,ssl-enum-ciphers,ssh2-enum-algos,smb2-security-mode,"
+    "smb-protocols,dns-recursion,ftp-anon,http-methods,snmp-info"
+)
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 _SCORE_RE = re.compile(r"\b(\d{1,2}(?:\.\d)?)\b")
@@ -420,6 +424,49 @@ def _other_script_entries(record: dict[str, Any]) -> list[dict[str, Any]]:
         if len(entries) >= MAX_OTHER_SCRIPT_FINDINGS:
             break
     return entries
+
+
+def _configuration_entries(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """Conservative safe-script configuration findings.
+
+    These rules only report explicit script evidence. They never send exploit
+    payloads and do not treat service exposure alone as a vulnerability.
+    """
+    rules = (
+        ("smb2-security-mode", ("message signing enabled but not required",
+                                 "signing is not required"), "medium",
+         "SMB message signing is not required"),
+        ("smb-protocols", ("smbv1", "smb 1.0", "dialect: 1.0"), "high",
+         "Legacy SMBv1 protocol is enabled"),
+        ("dns-recursion", ("recursion appears to be enabled", "recursion enabled"),
+         "medium", "DNS recursion is enabled"),
+        ("ftp-anon", ("anonymous ftp login allowed", "anonymous access allowed"),
+         "medium", "Anonymous FTP access is enabled"),
+        ("ssl-enum-ciphers", ("null", "anonymous", "rc4", "3des", "export"),
+         "medium", "Weak TLS cipher or unauthenticated cipher was reported"),
+        ("ssh2-enum-algos", ("diffie-hellman-group1-sha1", "ssh-dss", "3des-cbc"),
+         "medium", "Weak SSH algorithm was reported"),
+        ("http-methods", ("potentially risky methods", "trace"), "low",
+         "Potentially risky HTTP method is enabled"),
+    )
+    findings: list[dict[str, Any]] = []
+    for port in record.get("ports") or []:
+        for script in port.get("scripts") or []:
+            script_id = str(script.get("id") or "").lower()
+            text = _script_text(script).lower()
+            for expected_id, markers, severity, label in rules:
+                if expected_id not in script_id or not any(marker in text for marker in markers):
+                    continue
+                findings.append({
+                    "host": str(record.get("host") or record.get("address") or ""),
+                    "port": int(port.get("port") or 0) or None,
+                    "protocol": port.get("protocol", "tcp"),
+                    "service": port.get("service", ""), "script": script_id,
+                    "severity": severity, "label": label,
+                    "evidence": str(script.get("output") or text)[:MAX_OTHER_SCRIPT_OUTPUT],
+                })
+                break
+    return findings
 
 
 def _host_is_exposed(record: dict[str, Any]) -> bool:
@@ -1055,6 +1102,32 @@ class NmapTool(BaseTool):
             if other_count:
                 ctx.log(f"nmap: {other_count} additional NSE observation(s)")
 
+            # --------------------------------------------- safe configuration checks
+            configuration_count = 0
+            for record in parsed:
+                for entry in _configuration_entries(record):
+                    host = entry["host"]
+                    port = entry.get("port")
+                    target = f"{host}:{port}" if port else host
+                    finding = make_finding(
+                        name=f"{entry['label']} on {target}", severity=entry["severity"],
+                        target=target, host=host, port=port,
+                        service=entry.get("service", ""), tool=self.name,
+                        phase=self.phase, template_id=entry["script"],
+                        description=(f"A safe Nmap NSE check reported: {entry['label']}. "
+                                     "This is a configuration weakness indication, not an exploit."),
+                        evidence=(f"Script: {entry['script']}\nTarget: {target}/"
+                                  f"{entry.get('protocol', 'tcp')}\n{entry['evidence']}"),
+                        remediation=("Restrict the service to trusted networks and apply the "
+                                     "vendor-recommended secure configuration."),
+                        refs=["https://nmap.org/nsedoc/"],
+                        fingerprint=f"nmap:config:{host}:{port}:{entry['script']}",
+                        confidence="likely", validation_status="correlated",
+                        validation_method="safe Nmap NSE configuration check",
+                    )
+                    findings.append(finding)
+                    configuration_count += 1
+
             # ----------------------------------------------------------------- EOL
             eol_count = 0
             try:
@@ -1123,6 +1196,7 @@ class NmapTool(BaseTool):
                 "findings": len(findings),
                 "vulners": vulners_count,
                 "nse_observations": other_count,
+                "configuration_checks": configuration_count,
                 "duration_s": duration(),
                 "errors": errors,
                 "ports": port_table,
@@ -1162,7 +1236,7 @@ class NmapVulnTool(BaseTool):
                    "separate from host/service discovery.")
     binary = "nmap"
     intrusive = False
-    default_options = {"scripts": "vulners", "script_timeout": 120,
+    default_options = {"scripts": SAFE_NETWORK_SCRIPTS, "script_timeout": 120,
                        "version_intensity": 5, "timeout": 600}
 
     def run(self, ctx: ToolContext) -> ToolOutcome:

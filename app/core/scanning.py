@@ -429,6 +429,8 @@ def serialize_finding(row: dict) -> dict:
         "status": db.normalize_status(row.get("status")),
         "fingerprint": row.get("fingerprint") or "",
         "confidence": row.get("confidence") or "likely",
+        "validation_status": row.get("validation_status") or "observed",
+        "validation_method": row.get("validation_method") or "",
         "confidence_score": confidence_score,
         "confidence_reason": confidence_reason,
         "likelihood": __import__("app.core.classification", fromlist=["likelihood"]).likelihood(row),

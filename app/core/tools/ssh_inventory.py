@@ -24,6 +24,7 @@ from datetime import date
 from typing import Any
 
 from .. import eol, osv
+from ..service_identity import normalize_service
 from .base import BaseTool, ToolContext, ToolOutcome, make_finding
 from .registry import register
 
@@ -164,7 +165,7 @@ def parse_packages(text: str, manager: str = "dpkg") -> list[dict[str, str]]:
 def parse_listeners(text: str) -> list[dict[str, Any]]:
     """Parse ``ss -lnt``/``netstat -lnt`` into listening socket records."""
     listeners: list[dict[str, Any]] = []
-    seen: set[int] = set()
+    seen: set[tuple[int, str]] = set()
     for line in str(text or "").splitlines():
         fields = line.split()
         if not fields:
@@ -179,13 +180,17 @@ def parse_listeners(text: str) -> list[dict[str, Any]]:
             # netstat: Proto Recv-Q Send-Q Local Foreign State
             local = fields[3] if len(fields) > 3 else ""
         port = _port_from_local(local)
-        if not port or port in seen:
+        protocol = "udp" if line.strip().lower().startswith("udp") else "tcp"
+        if not port or (port, protocol) in seen:
             continue
-        seen.add(port)
-        listeners.append({"port": port, "protocol": "tcp",
-                          "service": _COMMON_PORTS.get(port, ""),
-                          "product": "", "version": "", "banner": "",
-                          "cpe": [], "state": "open"})
+        seen.add((port, protocol))
+        identity = normalize_service(_COMMON_PORTS.get(port, ""), "", "", [])
+        listeners.append({"port": port, "protocol": protocol,
+                          "service": identity["service"],
+                          "service_raw": identity["service_raw"],
+                          "product": "", "product_key": "", "version": "",
+                          "identity_confidence": identity["identity_confidence"],
+                          "banner": "", "cpe": [], "state": "open"})
         if len(listeners) >= 500:
             break
     return listeners
