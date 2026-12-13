@@ -1,6 +1,6 @@
 from app.core.executor import ExecutorManager
 from app.core.pipeline import _nmap_port_seed, _propagate_discoveries
-from app.core.scanning import sanitize_options
+from app.core.scanning import _validate_scan_scope, sanitize_options
 from app.core.targets import parse_target
 from app.core.tools.base import ToolContext, ToolTarget
 from app.core.tools.searchsploit import _build_queries
@@ -24,6 +24,31 @@ def test_cidr_over_host_cap_is_rejected_instead_of_silently_truncated():
     parsed = parse_target("192.0.2.0/24", 10)
     assert not parsed.valid
     assert "host limit" in (parsed.error or "")
+
+
+def test_url_embedded_credentials_are_rejected_from_scope():
+    parsed = parse_target("https://scanner:secret@example.com/login")
+    assert not parsed.valid
+    assert "credentials" in (parsed.error or "")
+
+
+def test_selected_scope_rejects_aggregate_host_cap_overflow():
+    targets = [{"value": "192.0.2.1"}, {"value": "192.0.2.2"}]
+    try:
+        _validate_scan_scope(targets, 1)
+    except ValueError as exc:
+        assert "exceeding host limit" in str(exc)
+    else:
+        raise AssertionError("scope overflow was accepted")
+
+
+def test_selected_scope_rejects_invalid_legacy_target():
+    try:
+        _validate_scan_scope([{"value": "169.254.169.254"}], 10)
+    except ValueError as exc:
+        assert "scope validation failed" in str(exc)
+    else:
+        raise AssertionError("invalid target was accepted")
 
 
 def test_expanded_range_validates_every_address():

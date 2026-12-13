@@ -153,6 +153,9 @@ def parse_target(raw: str, max_hosts: int | None = None) -> ParsedTarget:
             parts = urlsplit(original)
         except ValueError:
             return ParsedTarget(original, "url", original, "", error="invalid URL")
+        if parts.username is not None or parts.password is not None:
+            return ParsedTarget(original, "url", original, "",
+                                error="URL credentials are not allowed in scan targets")
         host = (parts.hostname or "").lower()
         if not host:
             return ParsedTarget(original, "url", original, "", error="URL has no hostname")

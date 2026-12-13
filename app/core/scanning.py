@@ -38,6 +38,9 @@ class ScanManager:
 
     def submit(self, scan_id: str) -> None:
         with self._lock:
+            row = db.query_one("SELECT status FROM scans WHERE id = ?", (scan_id,))
+            if not row or row["status"] != "queued":
+                return
             existing = self.futures.get(scan_id)
             if existing is not None and not existing.done():
                 return
@@ -55,10 +58,18 @@ class ScanManager:
             from .pipeline import execute_scan
             execute_scan(scan_id)
         except Exception as exc:  # pragma: no cover - last-resort guard
-            db.update("scans", scan_id, {
-                "status": "failed", "error": f"internal error: {exc}",
-                "finished_at": db.now(), "progress": 100,
-            })
+            # Do not overwrite a cancellation or a terminal state if the worker
+            # fails while unwinding. The conditional transition is the final
+            # guard against a late exception resurrecting lifecycle state.
+            with db.get_conn() as conn:
+                row = conn.execute("SELECT status FROM scans WHERE id = ?",
+                                   (scan_id,)).fetchone()
+                if row and row["status"] in {"queued", "running"}:
+                    conn.execute(
+                        "UPDATE scans SET status = ?, error = ?, finished_at = ?, "
+                        "progress = 100 WHERE id = ? AND status IN ('queued', 'running')",
+                        ("cancelled" if cancel_event(scan_id).is_set() else "failed",
+                         f"internal error: {exc}"[:2000], db.now(), scan_id))
             db.audit("scan.failed", str(exc), scan_id=scan_id)
         finally:
             with self._lock:
@@ -95,28 +106,31 @@ def clear_cancel(scan_id: str) -> None:
 
 
 def request_cancel(scan_id: str) -> bool:
-    row = db.query_one("SELECT status FROM scans WHERE id = ?", (scan_id,))
-    if not row or row["status"] not in {"queued", "running"}:
-        return False
     event = cancel_event(scan_id)
     event.set()
-    db.audit("scan.cancel_requested", "operator requested cancellation", scan_id=scan_id)
-    if row["status"] == "queued":
-        # A worker may already have been dequeued, so cancellation must win
-        # the queued->running transition atomically or the worker must exit.
-        with db.get_conn() as conn:
-            changed = conn.execute(
-                "UPDATE scans SET status = 'cancelled', finished_at = ?, progress = 100, "
-                "error = ? WHERE id = ? AND status = 'queued'",
-                (db.now(), "cancelled before start", scan_id)).rowcount
-            if changed:
-                conn.execute("UPDATE scan_steps SET status = 'skipped', finished_at = ? "
-                             "WHERE scan_id = ? AND status = 'pending'", (db.now(), scan_id))
+    # First attempt the queued transition atomically. If the worker has already
+    # claimed the scan, leave it running and let the event stop the active tool.
+    changed = 0
+    with db.get_conn() as conn:
+        changed = conn.execute(
+            "UPDATE scans SET status = 'cancelled', finished_at = ?, progress = 100, "
+            "error = ? WHERE id = ? AND status = 'queued'",
+            (db.now(), "cancelled before start", scan_id)).rowcount
         if changed:
-            with manager._lock:
-                future = manager.futures.get(scan_id)
-            if future is not None:
-                future.cancel()
+            conn.execute("UPDATE scan_steps SET status = 'skipped', finished_at = ?, "
+                         "error = 'cancelled before start' "
+                         "WHERE scan_id = ? AND status = 'pending'", (db.now(), scan_id))
+        else:
+            row = conn.execute("SELECT status FROM scans WHERE id = ?", (scan_id,)).fetchone()
+            if not row or row["status"] != "running":
+                clear_cancel(scan_id)
+                return False
+    db.audit("scan.cancel_requested", "operator requested cancellation", scan_id=scan_id)
+    if changed:
+        with manager._lock:
+            future = manager.futures.get(scan_id)
+        if future is not None:
+            future.cancel()
     return True
 
 
@@ -238,6 +252,35 @@ def sanitize_options(raw: dict | None) -> dict:
     return opts
 
 
+def _validate_scan_scope(targets: list[dict], max_hosts: int) -> None:
+    """Validate the immutable scan snapshot before queueing any work.
+
+    API target validation protects newly-created rows, but older rows and
+    imported databases can contain values that are no longer safe. Revalidate
+    the exact selected snapshot and reject aggregate expansion overflow rather
+    than allowing the runtime loader to truncate the requested scope.
+    """
+    errors: list[str] = []
+    expanded = 0
+    seen: set[str] = set()
+    for row in targets:
+        parsed = parse_target(str(row.get("value") or ""), max_hosts)
+        if not parsed.valid:
+            errors.append(f"{row.get('value', '')}: {parsed.error}")
+            continue
+        values = parsed.hosts or [parsed.host or parsed.value]
+        for value in values:
+            key = str(value).lower()
+            if key not in seen:
+                seen.add(key)
+                expanded += 1
+    if expanded > max_hosts:
+        errors.append(f"selected targets expand to {expanded} unique hosts, "
+                      f"exceeding host limit of {max_hosts}")
+    if errors:
+        raise ValueError("scope validation failed: " + "; ".join(errors[:5]))
+
+
 def create_scan(payload: ScanCreate) -> dict:
     from .tools.registry import tool_names
 
@@ -271,6 +314,8 @@ def create_scan(payload: ScanCreate) -> dict:
         raise ValueError("select at least one tool")
 
     options = sanitize_options(payload.options)
+    _validate_scan_scope([by_id[tid] for tid in selected_ids],
+                         int(options.get("max_hosts", config.MAX_HOSTS)))
     supplied_options = payload.options or {}
     if payload.profile == "quick" and "port_profile" not in supplied_options:
         options["port_profile"] = "quick"

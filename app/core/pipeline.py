@@ -90,8 +90,10 @@ def _load_targets(scan_id: str, max_hosts: int) -> tuple[list[ToolTarget], list[
         if parsed.kind in {"cidr", "range"}:
             for host in parsed.hosts:
                 expanded_count += 1
-                if host in seen or len(targets) >= max_hosts:
+                if host in seen:
                     continue
+                if len(targets) >= max_hosts:
+                    raise ValueError(f"scope expansion exceeds host limit of {max_hosts}")
                 seen.add(host)
                 targets.append(ToolTarget(host=host, kind="ip", label=rec.get("label") or ""))
         elif parsed.kind == "url":
@@ -105,9 +107,13 @@ def _load_targets(scan_id: str, max_hosts: int) -> tuple[list[ToolTarget], list[
         else:
             if parsed.host in seen:
                 continue
+            if len(targets) >= max_hosts:
+                raise ValueError(f"scope expansion exceeds host limit of {max_hosts}")
             seen.add(parsed.host)
             targets.append(ToolTarget(host=parsed.host, kind=parsed.kind,
                                       label=rec.get("label") or ""))
+    if skipped:
+        raise ValueError("scope validation failed: " + "; ".join(skipped[:5]))
     return targets, skipped, expanded_count
 
 
@@ -823,6 +829,16 @@ def execute_scan(scan_id: str) -> None:
                             command=" ; ".join(ctx.command_log[-4:]), log=tool_log)
                 tools_failed += 1
 
+        # Cancellation is cooperative inside tools, but orchestration must also
+        # stop between phases. Do not perform enrichment or report generation
+        # after the operator has requested cancellation.
+        if cancel.is_set():
+            cancelled = True
+            for pending in steps[1:]:
+                if pending.get("status") in {"pending", "running"}:
+                    finish_step(pending, "skipped", error="cancelled")
+            return
+
         # ----------------------------------------------- inventory + intel step
         # Ingest assets and enrich findings after every tool persisted results and
         # before reports are built, so reports include OS/services/KEV/EPSS.
@@ -834,6 +850,10 @@ def execute_scan(scan_id: str) -> None:
 
         # ----------------------------------------------------------- report step
         report_step = steps[-1]
+        if cancel.is_set():
+            cancelled = True
+            finish_step(report_step, "skipped", error="cancelled")
+            return
         report_log = StepLogger(workroot / "99-report.log")
         db.update("scan_steps", report_step["id"], {"status": "running", "started_at": db.now(),
                                                     "output_file": str(report_log.path)})
