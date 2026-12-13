@@ -16,6 +16,16 @@
     {"platform":"linux","product":"Example Linux","release":"1",
      "benchmark":"example_baseline","revision":"1.0","profile":"server",
      "rules":[{"rule":"audit","title":"Audit logging enabled","expected":true},
-              {"rule":"retention","title":"Log retention configured","expected":true}]}
+              {"rule":"retention","title":"Log retention configured","expected":true}]},
+    {"platform":"linux","product":"Example Linux","release":"1",
+     "benchmark":"Example OVAL compliance","revision":"1","profile":"Audit records",
+     "rules":[
+       {"rule":"oval:example.test:def:1","oval_version":2,"title":"Audit service enabled","expected":true,
+        "remediation":"Review the approved audit configuration with the system owner.",
+        "controls":{"PCI DSS":["Demo logging"],"HIPAA":["Demo audit"],"GDPR":["Demo monitoring"],
+                    "ISO 27001":["Demo logging"],"SOC 2":["Demo monitoring"],"SOX":["Demo change evidence"]}},
+       {"rule":"oval:example.test:def:2","oval_version":1,"title":"Audit retention reviewed","expected":true,
+        "controls":{"PCI DSS":["Demo logging"],"SOC 2":["Demo retention"]}}
+     ]}
   ]
 }

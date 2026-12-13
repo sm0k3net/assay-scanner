@@ -75,3 +75,48 @@ Use /api/projects/{project_id}/monitoring as the base. Console alerts and this A
 | GET | /lifecycle | Filter by state and q. Use offset and limit to paginate. |
 
 POST /api/assets/{asset_id}/inventory/xccdf takes a JSON object with the XML string in xml. Asset inventory and report GET routes support source=xccdf. API writes to inventory and monitoring are limited to 8 MiB. The asset page allows 4 MiB uploads. Protect inventory history, owner data and alert history in backups. Deleting the project deletes its feed states, policy and alerts.
+
+## CSV inventory and correlation
+
+Choose a project in Assets and open **Import CSV inventory**. Supply the observation time in local time, a stable feed name and the zone. Use UTF-8 with a header row. The preview shows counts and a sample of out-of-scope hosts. Review it before importing.
+
+```csv
+host,product,release,port,protocol,service,version
+server.example.test,Example Linux,1,443,tcp,Example Web,3
+server.example.test,Example Linux,1,53,udp,Example DNS,2
+finance.example.test,Windows Server,2019,,,,
+```
+
+Only host is mandatory for a system. Service observations require a port and service name. Protocol defaults to TCP. Conflicting entries for the same canonical host or endpoint reject the batch. Use up to 25,000 rows, 5,000 hosts and 256 services per host. POST `/csv` under the monitoring base with `name`, `zone`, `observed_at` (with offset), `text` and `commit`. Preview defaults to false for commit. Import repeats scope validation. CSV feeds are partial and cannot establish disappearance. Use complete JSON feeds for absence monitoring.
+
+The Assets detail and project graph supplement existing service records with reported endpoints. The asset record wins a port/protocol collision. Review conflicting sources under changes and feeds. The graph shows a bounded subset of the inventory. Select a node or use search and Enter. Follow connected nodes in the card, open the asset, or view its findings. Service cards show the parent asset's totals. Findings links carry asset and, where applicable, scan IDs. Hostname fallback only applies to unlinked findings in the same project.
+
+## Authorized benchmark templates
+
+For Linux or Windows CIS Benchmark content you are authorized to use, obtain the XCCDF 1.2 checklist and a separately reviewed list of applicable rule identifiers. Create a manifest like this synthetic example, replacing the identifiers and labels.
+
+```json
+{
+  "platform":"linux", "product":"Example Linux", "release":"1",
+  "benchmark":"example_baseline", "revision":"1.0", "profile":"server",
+  "rules":[
+    {"rule":"audit", "controls":{"ISO 27001":["Demo logging"]},
+     "remediation":"Review the audit service with the system owner."},
+    {"rule":"retention"}
+  ]
+}
+```
+
+Run `python -m scripts.benchmark_profile benchmark.xml manifest.json > draft.json` from the repository root. The converter checks exact benchmark, revision, profile and rule identities and copies rule titles. It uses the manifest for scope. It cannot resolve group inheritance, tailoring, applicability or manual checks. Review completeness against the licensed source and merge the draft into your existing catalog before replacing the project policy. No official CIS content ships here.
+
+## OpenSCAP evidence and reports
+
+Upload exported XML under **Software & configuration** on the matching asset. In addition to XCCDF, POST `/api/assets/{asset_id}/inventory/oval` with a JSON `xml` string accepts a bounded subset of OVAL 5 results. See [synthetic results](samples/oval.xml) and [matching policy](samples/policy.json). Use one system, a matching primary hostname, a timezone-aware generator timestamp, embedded compliance definitions and unique result IDs with matching versions. The importer supports up to 2,000 results and requires a single matching project profile. Every rule in that profile needs a positive integer `oval_version` and `expected: true`. Confirm that true means compliant for each definition. Unknown, error, not evaluated and omitted checks stay unknown. Not applicable is excluded. Assay reads submitted evidence offline. It does not execute OpenSCAP, evaluate OVAL instructions, validate full XML schemas or verify endpoint authentication. Keep original evidence and verify its origin separately.
+
+Each rule can carry suggested remediation and owner-reviewed references under PCI DSS, HIPAA, GDPR, ISO 27001, SOC 2 and SOX. The example mappings illustrate data structure only. Include framework editions in real control references. A failed check takes priority over unknown, then pass, then excluded. A control with only excluded evidence remains excluded. Unmapped requirements are outside this summary. These reviews cannot establish regulatory compliance or certification. XML evidence is bound to a profile digest. A changed or unavailable profile leaves the original outcomes visible without new mappings. Older XML imports without a digest also use this fallback.
+
+**Reports** separates saved scan files from live inventory and control reviews. `GET /api/reports/inventory` accepts `project_id`, `q`, `offset` and `limit`. Downloads use the latest observation for each asset and source. Archive the HTML with its policy and source files when a fixed record is needed.
+
+## Schedule restrictions
+
+The schedule editor displays estimated UTC starts. The API accepts `weekdays` (distinct integers from Monday 0 to Sunday 6) and optional `expires_at` with an explicit UTC offset. The interval is measured from the previous start. A blocked date defers the candidate to the same UTC time on the next permitted day. Expiration is exclusive and limits new starts, including Run now. No remaining eligible start pauses recurrence. Editing restrictions requires fresh authorization. Existing schedules default to all days with no expiration.

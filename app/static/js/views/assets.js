@@ -359,7 +359,7 @@ function serviceRows(services) {
     const cpes = Array.isArray(service.cpe) ? service.cpe : (service.cpe ? [service.cpe] : []);
     return `<tr>
       <td data-label="Port"><span class="service-port">${esc(service.port ?? "—")}</span><span class="muted tiny">/${esc(service.protocol || "tcp")}</span></td>
-      <td data-label="Service"><div class="cell-main">${esc(service.service || "unknown")}</div>${service.state ? `<div class="cell-sub"><span class="service-state">${esc(service.state)}</span></div>` : ""}</td>
+      <td data-label="Service"><div class="cell-main">${esc(service.service || "unknown")}</div>${service.state ? `<div class="cell-sub"><span class="service-state">${esc(service.state)} ${esc(service.source||"")}</span></div>` : ""}</td>
       <td data-label="Product"><div class="truncate" style="max-width:220px">${esc(service.product || "—")} ${esc(service.version || "")}</div><div class="cell-sub">Support hint · ${esc(service.support?.state || "unknown")} ${esc(service.support?.end || "")}</div>${service.banner ? `<div class="cell-sub"><span class="mono">${esc(service.banner)}</span></div>` : ""}</td>
       <td data-label="CPE"><span class="mono tiny muted">${esc(cpes[0] || "—")}${cpes.length > 1 ? ` +${cpes.length - 1}` : ""}</span></td>
       <td data-label="First seen" class="muted nowrap">${service.first_seen ? fmtDate(service.first_seen) : "—"}</td>
@@ -427,7 +427,7 @@ function assetShell(asset) {
           <div class="card-body">${cveEntries(asset.findings)}</div>
         </section>
         <section class="card">
-          <div class="card-head"><div><h2 class="card-title">Related findings</h2><p class="card-sub">All findings observed on this asset</p></div><a class="card-link" href="#/findings?q=${encodeURIComponent(asset.host)}">Open in findings ${icon("arrowRight")}</a></div>
+          <div class="card-head"><div><h2 class="card-title">Related findings</h2><p class="card-sub">All findings observed on this asset</p></div><a class="card-link" href="#/findings?asset=${encodeURIComponent(asset.id)}&status=all">Open in findings ${icon("arrowRight")}</a></div>
           ${asset.findings.length ? `<div class="table-wrap"><table class="data table-stack">
             <thead><tr><th style="width:88px">Severity</th><th>Finding</th><th style="width:58px">CVSS</th><th style="width:64px">KEV</th><th style="width:110px">Confidence</th><th style="width:110px">Status</th></tr></thead>
             <tbody>${asset.findings.map(findingRow).join("")}</tbody>
@@ -474,7 +474,7 @@ function assetShell(asset) {
         <section class="card">
           <div class="card-head"><div><h2 class="card-title">Actions</h2></div></div>
           <div class="card-body stack-sm">
-            <a class="btn btn-ghost btn-sm btn-block" href="#/findings?q=${encodeURIComponent(asset.host)}">${icon("bug")}Findings on this asset</a>
+            <a class="btn btn-ghost btn-sm btn-block" href="#/findings?asset=${encodeURIComponent(asset.id)}&status=all">${icon("bug")}Findings on this asset</a>
             <a class="btn btn-ghost btn-sm btn-block" href="#/scans/new?project=${esc(asset.project_id || "")}">${icon("play")}Scan this project</a>
             <a class="btn btn-subtle btn-sm btn-block" href="#/assets">${icon("arrowLeft")}All assets</a>
           </div>
@@ -535,8 +535,8 @@ export async function assetView(ctx) {
     </div>
     <div class="page-actions">
       <button class="btn btn-ghost" type="button" id="asset-inspect">${icon("eye")}Inspect</button>
-      <a class="btn btn-ghost" href="#/findings?q=${encodeURIComponent(asset.host)}">${icon("bug")}Findings</a>
-      <a class="btn btn-ghost" href="#/topology?project=${esc(asset.project_id || "")}">${icon("network")}Topology</a>
+      <a class="btn btn-ghost" href="#/findings?asset=${encodeURIComponent(asset.id)}&status=all">${icon("bug")}Findings</a>
+      <a class="btn btn-ghost" href="#/topology?project=${encodeURIComponent(asset.project_id || "")}&node=asset:${encodeURIComponent(asset.id)}">${icon("network")}Topology</a>
       <a class="btn btn-primary" href="#/scans/new?project=${esc(asset.project_id || "")}">${icon("play")}Scan project</a>
     </div>
   </div>
@@ -584,7 +584,7 @@ export async function openAssetDrawer(assetId, ctx) {
       <div class="mb-16">${cveEntries(asset.findings)}</div>
       <p class="detail-label">Owner</p>
       <p class="small">${asset.owner ? esc(asset.owner) : "Unassigned"} · <span style="text-transform:capitalize">${esc(asset.criticality)}</span> criticality</p>`;
-    drawer.el.querySelector(".drawer-foot").innerHTML = `<a class="btn btn-ghost" href="#/findings?q=${encodeURIComponent(asset.host)}" data-drawer-close>${icon("bug")}Findings</a><a class="btn btn-primary" href="#/assets/${esc(asset.id)}" data-drawer-close>${icon("arrowRight")}Open asset</a>`;
+    drawer.el.querySelector(".drawer-foot").innerHTML = `<a class="btn btn-ghost" href="#/findings?asset=${encodeURIComponent(asset.id)}&status=all" data-drawer-close>${icon("bug")}Findings</a><a class="btn btn-primary" href="#/assets/${esc(asset.id)}" data-drawer-close>${icon("arrowRight")}Open asset</a>`;
     drawer.el.querySelectorAll(".drawer-foot a").forEach((link) => link.addEventListener("click", () => {
       const href = link.getAttribute("href") || "";
       if (href.startsWith("#")) window.location.hash = href.slice(1);

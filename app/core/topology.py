@@ -262,6 +262,7 @@ def _service_node(asset: dict, service: dict) -> dict:
     return {
         "id": f"service:{service_id}", "label": _service_label(service),
         "type": "service", "sublabel": _service_sublabel(service),
+        "source": service.get("source") or "Asset record",
         "host": asset.get("host") or "", "port": service.get("port"),
         "protocol": service.get("protocol") or "tcp",
         "service": service.get("service") or "",
@@ -566,6 +567,10 @@ def build_project_topology(project_id: str) -> dict:
            ORDER BY host COLLATE NOCASE, id""", (project_id,))
     asset_ids = [asset["id"] for asset in assets]
     services = _services_by_asset(asset_ids)
+    from .monitoring import feed_services, merge_services
+    for aid, extra in feed_services(project_id).items():
+        if aid in asset_ids:
+            merge_services(services.setdefault(aid, []), extra)
     by_asset, by_host = _finding_buckets("project_id = ?", [project_id])
     stats = _scope_stats("project_id = ?", [project_id], len(assets),
                          sum(len(items) for items in services.values()))

@@ -79,6 +79,7 @@ class Check(Record):
 
 
 class Baseline(Record):
+    profile_digest: str | None = Field(None, pattern="^[a-f0-9]{64}$")
     benchmark: Label
     revision: Label
     profile: Label

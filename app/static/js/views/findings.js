@@ -69,6 +69,8 @@ function stateFromQuery(query) {
   return {
     ...Object.fromEntries(Object.keys(extra).map(k=>[k,query.get(k)||""])),
     q: query.get("q") || "",
+    asset: query.get("asset") || "",
+    scan: query.get("scan") || "",
     project: query.get("project") || "",
     severity: (query.get("severity") || "").split(",").filter(Boolean),
     status: status === "" ? "all" : status,
@@ -88,6 +90,8 @@ function stateFromQuery(query) {
 function apiParams(state, { paging = true } = {}) {
   return {
     ...Object.fromEntries(Object.keys(extra).map(k=>[k,state[k]])),
+    asset_id: state.asset || undefined,
+    scan_id: state.scan || undefined,
     project_id: state.project || undefined,
     q: state.q.trim() || undefined,
     severity: state.severity,
@@ -382,6 +386,7 @@ export async function findingsView(ctx) {
     writeQuery({
       ...Object.fromEntries(Object.keys(extra).map(k=>[k,state[k]])),
       q: state.q.trim() || null,
+      asset: state.asset || null, scan: state.scan || null,
       project: state.project || null,
       severity: state.severity,
       status: state.status === "open" ? null : state.status,
@@ -403,6 +408,8 @@ export async function findingsView(ctx) {
       if(state[k]) chips.push(filterChip(label,options.find(([v])=>v===state[k])?.[1]||state[k],k));
     }
     if (state.q) chips.push(filterChip("Search", state.q, "q"));
+    if (state.asset) chips.push(filterChip("Asset", state.asset, "asset"));
+    if (state.scan) chips.push(filterChip("Scan", state.scan, "scan"));
     if (state.project) chips.push(filterChip("Project", projectName(state.project), "project"));
     for (const sev of state.severity) chips.push(filterChip("Severity", SEVERITY_LABEL[sev] || sev, `severity:${sev}`));
     if (state.status && state.status !== "open") chips.push(filterChip("Lifecycle", state.status === "all" ? "All statuses" : state.status==="reported" ? "Excluding false positives" : STATUS_LABEL[state.status] || state.status, "status"));
@@ -671,7 +678,7 @@ export async function findingsView(ctx) {
     for(const k of Object.keys(extra)) state[k]="";
     onSearch.cancel();
     state.q = "";
-    state.project = "";
+    state.asset = state.scan = state.project = "";
     state.severity = [];
     state.status = "open";
     state.tool = "";
@@ -715,7 +722,7 @@ export async function findingsView(ctx) {
     syncControls();refilter();
   }
   outlet.querySelectorAll("[data-view]").forEach(btn=>btn.onclick=()=>setView({
-    ...stateFromQuery(new URLSearchParams()),project:state.project,date:state.date,...presets[btn.dataset.view]
+    ...stateFromQuery(new URLSearchParams()),asset:state.asset,scan:state.scan,project:state.project,date:state.date,...presets[btn.dataset.view]
   }));
   outlet.querySelector("#f-pin").onclick=()=>{
     try {
@@ -742,7 +749,7 @@ export async function findingsView(ctx) {
     }
   });
 
-  outlet.querySelector("#f-project").addEventListener("change", (e) => { state.project = e.target.value; refilter(); });
+  outlet.querySelector("#f-project").addEventListener("change", (e) => { state.asset=state.scan=""; state.project = e.target.value; refilter(); });
   outlet.querySelector("#f-status").addEventListener("change", (e) => { state.status = e.target.value; refilter(); });
   outlet.querySelector("#f-tool").addEventListener("change", (e) => { state.tool = e.target.value; refilter(); });
   outlet.querySelector("#f-kev").addEventListener("change", (e) => { state.kev = e.target.value; refilter(); });

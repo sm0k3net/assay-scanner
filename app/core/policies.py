@@ -14,10 +14,19 @@ class Rule(Record):
     rule: Label
     title: Label
     expected: StrictBool | StrictInt | Label
+    controls: dict[
+        Literal["PCI DSS", "HIPAA", "GDPR", "ISO 27001", "SOC 2", "SOX"], list[Label]
+    ] = Field(default_factory=dict)
+    remediation: Label | None = None
+    oval_version: int | None = Field(None, strict=True, gt=0)
     comparison: Literal["eq", "ge", "le"] = "eq"
 
     @model_validator(mode="after")
     def typed(self):
+        if sum(map(len, self.controls.values())) > 32:
+            raise ValueError("Too many control references")
+        if self.oval_version and self.expected is not True:
+            raise ValueError("OVAL compliance checks require true")
         if self.comparison != "eq" and type(self.expected) is not int:
             raise ValueError("Thresholds require integers")
         return self
@@ -44,6 +53,8 @@ class Profile(Record):
 
     @model_validator(mode="after")
     def unique(self):
+        if len({bool(r.oval_version) for r in self.rules}) > 1:
+            raise ValueError("Use a separate profile for OVAL definitions")
         if len({r.rule for r in self.rules}) != len(self.rules):
             raise ValueError("Duplicate profile rule")
         return self
@@ -79,6 +90,23 @@ class Profile(Record):
                     else check["actual"] <= rule.expected
                 )
                 check["result"] = "pass" if passed else "fail"
+        groups = {}
+        for rule, check in zip(self.rules, result["checks"]):
+            check["remediation"] = rule.remediation
+            check["controls"] = rule.controls
+            for framework, refs in rule.controls.items():
+                for ref in set(refs):
+                    groups.setdefault((framework, ref), {})[rule.rule] = check["result"]
+        priority = ["fail", "unknown", "pass", "excluded"]
+        result["controls"] = [
+            dict(
+                framework=f,
+                control=c,
+                rules=list(rows),
+                result=min(rows.values(), key=priority.index),
+            )
+            for (f, c), rows in sorted(groups.items())
+        ]
         result["passed"] = sum(c["result"] == "pass" for c in result["checks"])
         result["failed"] = result["assessed"] - result["passed"]
         result["unmapped"] = sorted(values)
@@ -230,7 +258,13 @@ class Review:
                     b.profile,
                 )
             )
-            if p:
+            if data["source"] in ("oval", "xccdf") and (
+                not p or b.profile_digest != fingerprint(p.model_dump(mode="json"))
+            ):
+                data["baseline"]["basis"] = (
+                    "Original export only · profile changed or unavailable"
+                )
+            elif p:
                 data["baseline"] = p.assess(b)
             else:
                 data["baseline"]["basis"] = "submitted values"

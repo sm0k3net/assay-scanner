@@ -237,6 +237,9 @@ def init_db() -> None:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive migrations for databases created by earlier versions."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    for column in ("expires_at", "weekdays"):
+        if column not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
+            conn.execute(f"ALTER TABLE schedules ADD COLUMN {column} TEXT")
     if "approval" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
         conn.execute("ALTER TABLE schedules ADD COLUMN approval TEXT")
         conn.execute("UPDATE schedules SET enabled=0, next_run_at=NULL")

@@ -388,3 +388,119 @@ def process_inbox():
 class Delivery(Record):
     project_id: Label
     feed: Feed
+
+
+class CsvImport(Record):
+    name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")
+    zone: Zone
+    observed_at: datetime
+    text: str = Field(max_length=4_194_304)
+    commit: StrictBool = False
+
+
+def import_csv(pid, batch):
+    import csv
+    import io
+
+    groups = {}
+    try:
+        reader = csv.DictReader(
+            io.StringIO(batch.text.lstrip("\ufeff"), newline=""), strict=True
+        )
+        fields = reader.fieldnames or []
+        if (
+            "host" not in fields
+            or len(set(fields)) != len(fields)
+            or set(fields)
+            - set("host product release port protocol service version".split())
+        ):
+            raise ValueError(
+                "Use unique columns host, product, release, port, protocol, service, version"
+            )
+        for row in reader:
+            if None in row or None in row.values() or reader.line_num > 25001:
+                raise ValueError("Check row width and the 25000 row limit")
+            data = {k: v.strip() for k, v in row.items() if v.strip()}
+            host = canonical(data.pop("host", ""))
+            entry = groups.setdefault(host, {"host": host})
+            for key in ("product", "release"):
+                value = data.pop(key, None)
+                if value:
+                    if entry.setdefault(key, value) != value:
+                        raise ValueError("Conflicting system data")
+            if data:
+                svc = Service(
+                    port=int(data.get("port", "")),
+                    protocol=data.get("protocol", "tcp").lower(),
+                    product=data.get("service", ""),
+                    release=data.get("version"),
+                )
+                services = entry.setdefault("services", {})
+                if services.setdefault((svc.port, svc.protocol), svc) != svc:
+                    raise ValueError("Conflicting service data")
+    except (csv.Error, ValueError) as exc:
+        raise ValueError(
+            f"Invalid or conflicting inventory at line {reader.line_num}"
+        ) from exc
+    if not groups:
+        raise ValueError("No host records")
+    for item in groups.values():
+        if "services" in item:
+            item["services"] = list(item["services"].values())
+    feed = Feed(
+        name=batch.name,
+        zone=batch.zone,
+        observed_at=batch.observed_at,
+        complete=False,
+        devices=list(groups.values()),
+    )
+    if batch.commit:
+        return apply(pid, feed)
+    with db.get_conn() as conn:
+        project(conn, pid)
+        allowed = scope(conn, pid)
+    return dict(
+        hosts=len(groups),
+        services=sum(len(d.services or []) for d in feed.devices),
+        matched=len(set(groups) & allowed),
+        outside=sorted(set(groups) - allowed),
+    )
+
+
+def feed_services(pid):
+    """Latest present feed observation per endpoint, for current inventory views only."""
+    result = {}
+    for row in db.query(
+        "SELECT zone,name,state FROM inventory_feeds WHERE project_id=? ORDER BY observed DESC,zone,name",
+        (pid,),
+    ):
+        for d in json.loads(row["state"]).values():
+            if not d["in_scope"] or d["misses"] or not d.get("asset_id"):
+                continue
+            aid = d["asset_id"]
+            for svc in d.get("services", []):
+                port, proto = svc["port"], svc["protocol"]
+                items = result.setdefault(aid, {})
+                if (port, proto) in items and items[port, proto]["last_seen"] >= d[
+                    "last_seen"
+                ]:
+                    continue
+                items[port, proto] = dict(
+                    id=f"feed-{aid}-{port}-{proto}",
+                    asset_id=aid,
+                    port=port,
+                    protocol=proto,
+                    service=svc["product"],
+                    product=svc["product"],
+                    version=svc.get("release") or "",
+                    state="reported",
+                    last_seen=d["last_seen"],
+                    source=row["zone"] + "/" + row["name"],
+                )
+    return result
+
+
+def merge_services(rows, extra):
+    known = {(s["port"], s["protocol"]) for s in rows}
+    rows.extend(extra[k] for k in extra.keys() - known)
+    rows.sort(key=lambda s: (s["port"] or 0, s["protocol"] or ""))

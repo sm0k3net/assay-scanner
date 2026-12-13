@@ -1,6 +1,6 @@
 /* Reports — generate, filter, download and regenerate assessment artefacts. */
 
-import { api, reportDownloadUrl } from "../api.js";
+import { request, api, reportDownloadUrl } from "../api.js";
 import { store } from "../store.js";
 import {
   esc, icon, fmtNumber, fmtBytes, fmtDateTime, timeAgo, emptyState, errorCard,
@@ -52,7 +52,10 @@ export async function reportsView(ctx) {
   let projects = [];
   let scans = [];
   let reports = [];
-  let unavailable = "";
+  let offset=0, total=0, sequence=0;
+  const size=30;
+  let inventory=ctx.query.get("view")==="inventory";
+  if(inventory) state.format="";
   const scanMap = new Map();
   try {
     const [projectData, scanData] = await Promise.all([
@@ -62,24 +65,6 @@ export async function reportsView(ctx) {
     projects = (projectData?.items || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
     scans = scanData?.items || [];
     for (const scan of scans) scanMap.set(scan.id, scan);
-    let globalReports = null;
-    try {
-      const result = await api.reports({ limit: 300 }, { signal: ctx.signal });
-      const list = Array.isArray(result) ? result : result?.items;
-      if (Array.isArray(list)) globalReports = list;
-    } catch (error) {
-      if (error?.name === "AbortError") return;
-      if (error.status !== 404 && error.status !== 405) unavailable = error.message;
-    }
-    if (globalReports) {
-      reports = globalReports.map((report) => normalise(report, scanMap.get(report.scan_id)));
-    } else {
-      const results = await Promise.allSettled(scans.map((scan) => api.scanReports(scan.id, { signal: ctx.signal })));
-      results.forEach((result, index) => {
-        if (result.status !== "fulfilled") return;
-        for (const report of result.value?.items || []) reports.push(normalise(report, scans[index]));
-      });
-    }
   } catch (error) {
     if (error?.name === "AbortError") return;
     outlet.innerHTML = errorCard(error.message, { title: "Reports could not load" });
@@ -88,14 +73,11 @@ export async function reportsView(ctx) {
   }
   if (ctx.signal.aborted) return;
 
-  const totalBytes = reports.reduce((sum, report) => sum + Number(report.size || 0), 0);
-  const byFormat = FORMATS.map(([format]) => ({ format, count: reports.filter((report) => report.format === format).length }));
-
   outlet.innerHTML = `<div class="page-head">
     <div>
       <div class="page-kicker">${icon("report")}Deliverables</div>
       <h1 class="page-title">Reports</h1>
-      <p class="page-sub">HTML, PDF and CSV deliverables generated from completed scans.</p>
+      <p class="page-sub">Download assessment files or review the latest inventory and control evidence.</p>
     </div>
     <div class="page-actions">
       <a class="btn btn-ghost" href="#/scans">${icon("target")}Browse scans</a>
@@ -104,11 +86,10 @@ export async function reportsView(ctx) {
   </div>
 
   <div class="row wrap mb-16" style="gap:8px">
-    ${byFormat.map((item) => `<span class="chip">${formatBadge(item.format)}<strong style="color:var(--text)">${fmtNumber(item.count)}</strong></span>`).join("")}
-    <span class="chip chip-mono">${fmtNumber(reports.length)} total</span>
-    <span class="chip chip-mono">${fmtBytes(totalBytes)}</span>
+    <button class="btn" id="rp-scans">Scan reports</button>
+    <button class="btn" id="rp-inventory">Inventory &amp; compliance</button>
+    <span class="spacer"></span><div class="row wrap" style="gap:8px" id="rp-summary"></div>
   </div>
-
   <div class="filters" role="search">
     <div class="filter-search">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
@@ -132,8 +113,10 @@ export async function reportsView(ctx) {
       <button class="btn btn-ghost btn-sm filter-toggle" type="button" data-filter-open aria-expanded="false" aria-label="Open report filters">${icon("filter")}<span data-filter-label>Filters</span><span class="count-pill" data-filter-count hidden></span></button>
     </div>
   </div>
-  ${unavailable ? `<div class="banner banner-warn mb-16">${icon("alert")}<div class="banner-body"><div class="banner-title">Global report index unavailable</div><div class="banner-text">${esc(unavailable)} Reports are listed per scan instead.</div></div></div>` : ""}
-  <div id="rp-table">${skeletonTable(7)}</div>`;
+  <div id="rp-table">${skeletonTable(7)}</div>
+  <div class="row mt-16" style="gap:10px" id="rp-pages" hidden>
+    <button class="btn btn-subtle" id="rp-prev">Previous</button><span id="rp-range"></span>
+    <button class="btn btn-subtle" id="rp-next">Next</button></div>`;
 
   const tableEl = outlet.querySelector("#rp-table");
   const countEl = outlet.querySelector("#rp-count");
@@ -148,20 +131,8 @@ export async function reportsView(ctx) {
     writeQuery({
       q: state.q.trim() || null,
       project: state.project || null,
-      format: state.format || null,
+      view:inventory?"inventory":null, format: state.format || null,
     }, { replace: true });
-  }
-
-  function filtered() {
-    return reports
-      .filter((report) => !state.format || report.format === state.format)
-      .filter((report) => !state.project || report.project_id === state.project)
-      .filter((report) => {
-        if (!state.q) return true;
-        const hay = `${report.scan_name} ${report.project_name} ${report.scan_id} ${report.format}`.toLowerCase();
-        return hay.includes(state.q.toLowerCase());
-      })
-      .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
   }
 
   function renderChips() {
@@ -176,14 +147,15 @@ export async function reportsView(ctx) {
   }
 
   function render() {
-    const rows = filtered();
-    countEl.innerHTML = `<strong>${fmtNumber(rows.length)}</strong> report${rows.length === 1 ? "" : "s"}`;
+    const rows = reports;
+    const filtered = state.q || state.project || state.format;
+    countEl.innerHTML = `<strong>${fmtNumber(total)}</strong> report${total === 1 ? "" : "s"}`;
     if (!rows.length) {
       tableEl.innerHTML = `<div class="card">${emptyState({
-        title: reports.length ? "No reports match these filters" : "No reports generated yet",
-        text: reports.length ? "Clear the format or project filter, or search a different scan." : "Generate an HTML, PDF or CSV report from a completed scan.",
+        title: filtered ? "No reports match these filters" : "No reports generated yet",
+        text: filtered ? "Clear the format or project filter, or search a different scan." : "Generate an HTML, PDF or CSV report from a completed scan.",
         iconName: "report",
-        actions: reports.length ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-inline>${icon("x")}Clear filters</button>` : `<button class="btn btn-primary btn-sm" type="button" id="rp-generate-empty">${icon("plus")}Generate report</button>`,
+        actions: filtered ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-inline>${icon("x")}Clear filters</button>` : `<button class="btn btn-primary btn-sm" type="button" id="rp-generate-empty">${icon("plus")}Generate report</button>`,
       })}</div>`;
       tableEl.querySelector("[data-clear-inline]")?.addEventListener("click", clear);
       tableEl.querySelector("#rp-generate-empty")?.addEventListener("click", openGenerate);
@@ -207,31 +179,73 @@ export async function reportsView(ctx) {
           </tr>`).join("")}</tbody>
         </table>
       </div>
-      <div class="card-foot"><span class="muted small">${fmtNumber(rows.length)} of ${fmtNumber(reports.length)} reports</span><span class="muted small">${esc(fmtBytes(rows.reduce((sum, report) => sum + Number(report.size || 0), 0)))}</span></div>
+      <div class="card-foot"><span class="muted small">${fmtNumber(rows.length)} of ${fmtNumber(total)} reports</span><span class="muted small">${esc(fmtBytes(rows.reduce((sum, report) => sum + Number(report.size || 0), 0)))}</span></div>
     </div>`;
     tableEl.querySelectorAll("[data-regenerate]").forEach((btn) => btn.addEventListener("click", () => regenerate(btn.dataset.regenerate, btn.dataset.format, btn)));
     renderChips();
   }
 
-  async function refresh() {
+  const get=id=>outlet.querySelector("#rp-"+id);
+  function evidence(rows){
+    countEl.textContent=total+" latest records";
+    get("summary").textContent="Latest per asset and source · Current project policy";
+    tableEl.innerHTML=rows.length?`<div class="card"><div class="table-wrap"><table class="data">
+      <thead><tr><th>Asset / project</th><th>Source</th><th>Profile</th><th>Packages</th><th>Observed</th><th>Review</th></tr></thead>
+      <tbody>${rows.map(r=>`<tr><td><a href="#/assets/${encodeURIComponent(r.asset_id)}">${esc(r.host)}</a><div class="cell-sub">${esc(r.project)}</div></td>
+        <td><span class="chip">${esc(r.source.toUpperCase())}</span></td><td>${esc(r.profile||"—")}<div class="cell-sub">${esc(r.benchmark||"")}</div></td>
+        <td>${r.packages||"—"}</td><td>${esc(fmtDateTime(r.observed))}</td>
+        <td><a class="btn btn-subtle btn-sm" download href="/api/assets/${encodeURIComponent(r.asset_id)}/inventory/report?source=${encodeURIComponent(r.source)}">${icon("download")}HTML</a></td></tr>`).join("")}</tbody></table></div></div>`:
+      emptyState({title:"No matching inventory",text:"Import evidence on an asset or adjust the filters.",iconName:"layers"});
+    renderChips();
+  }
+  async function refresh(start=0) {
+    const token=++sequence;
+    offset=start;
+    get("pages").hidden=true;
+    get("summary").replaceChildren();
+    get("format").hidden=inventory;
+    get("generate").hidden=inventory;
+    get("q").placeholder=inventory?"Search host, project, profile or source…":"Search scan or project…";
+    for(const [id,selected] of [["inventory",inventory],["scans",!inventory]]){
+      get(id).className="btn "+(selected?"btn-primary":"btn-ghost");
+      get(id).setAttribute("aria-pressed",String(selected));
+    }
+    tableEl.innerHTML=skeletonTable(5);
+    countEl.textContent="Loading…";
+    const params={limit:size,offset,q:state.q.trim(),project_id:state.project,format:state.format};
     try {
-      const result = await api.reports({ limit: 300 });
-      const list = Array.isArray(result) ? result : result?.items;
-      if (Array.isArray(list)) {
-        reports = list.map((report) => normalise(report, scanMap.get(report.scan_id)));
-      } else {
-        const results = await Promise.allSettled(scans.map((scan) => api.scanReports(scan.id)));
-        reports = [];
-        results.forEach((res, index) => {
-          if (res.status !== "fulfilled") return;
-          for (const report of res.value?.items || []) reports.push(normalise(report, scans[index]));
-        });
+      const result=inventory?await request("/reports/inventory?"+new URLSearchParams(params),{signal:ctx.signal}):
+        await api.reports(params,{signal:ctx.signal});
+      if(token!==sequence || ctx.signal.aborted) return;
+      total=result.total;
+      if(offset && !result.items.length) return refresh();
+      if(inventory) evidence(result.items);
+      else {
+        reports=result.items.map(r=>normalise(r,scanMap.get(r.scan_id)));
+        const groups=result.breakdown||[];
+        get("summary").innerHTML=groups.map(g=>`<span class="chip">${formatBadge(g.format)} ${fmtNumber(g.count)}</span>`).join("")+
+          `<span class="chip">${fmtBytes(groups.reduce((n,g)=>n+g.bytes,0))}</span>`;
+        render();
       }
-      render();
-    } catch (error) {
-      toast(error.message, "error");
+      get("pages").hidden=total<=size;
+      get("prev").disabled=!offset;
+      get("next").disabled=offset+size>=total;
+      get("range").textContent=`${offset+1}–${offset+result.items.length} of ${total}`;
+    } catch(error) {
+      if(token!==sequence || ctx.signal.aborted) return;
+      countEl.textContent="Unavailable";
+      tableEl.innerHTML=errorCard(error.message,{title:"Could not load reports"});
+      tableEl.querySelector("[data-retry]")?.addEventListener("click",()=>refresh(offset));
     }
   }
+  get("prev").onclick=()=>refresh(offset-size);
+  get("next").onclick=()=>refresh(offset+size);
+  for(const mode of ["inventory","scans"]) get(mode).onclick=()=>{
+    inventory=mode==="inventory";
+    state.format=get("format").value="";
+    persist();
+    refresh();
+  };
 
   async function regenerate(scanId, format, btn) {
     if (!scanId) { toast("This report has no scan to regenerate from.", "error"); return; }
@@ -302,17 +316,17 @@ export async function reportsView(ctx) {
     outlet.querySelector("#rp-project").value = "";
     outlet.querySelector("#rp-format").value = "";
     persist();
-    render();
+    refresh();
   }
 
   const onSearch = debounce(() => {
     state.q = outlet.querySelector("#rp-q").value;
     persist();
-    render();
+    refresh();
   }, 260);
   outlet.querySelector("#rp-q").addEventListener("input", onSearch);
-  outlet.querySelector("#rp-project").addEventListener("change", (event) => { state.project = event.target.value; persist(); render(); });
-  outlet.querySelector("#rp-format").addEventListener("change", (event) => { state.format = event.target.value; persist(); render(); });
+  outlet.querySelector("#rp-project").addEventListener("change", (event) => { state.project = event.target.value; persist(); refresh(); });
+  outlet.querySelector("#rp-format").addEventListener("change", (event) => { state.format = event.target.value; persist(); refresh(); });
   outlet.querySelector("#rp-clear").addEventListener("click", clear);
   outlet.querySelector("#rp-generate").addEventListener("click", openGenerate);
   outlet.addEventListener("click", (event) => {
@@ -320,10 +334,9 @@ export async function reportsView(ctx) {
     if (!remove) return;
     state[remove.dataset.removeFilter] = "";
     persist();
-    render();
+    refresh();
   });
 
-  render();
   await refresh();
 
   return () => { onSearch.cancel(); cleanupSheet(); };

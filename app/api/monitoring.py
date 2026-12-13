@@ -106,3 +106,8 @@ def lifecycle(
                 items.append(row)
             total += 1
     return dict(items=items, counts=counts, total=total)
+
+
+@router.post("/csv")
+def import_csv(project_id: str, batch: monitoring.CsvImport):
+    return run(monitoring.import_csv, project_id, batch)

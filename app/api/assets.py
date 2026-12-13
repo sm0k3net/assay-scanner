@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Body
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader
 
-from ..core import inventory
+from ..core import inventory, monitoring
 
 from .. import config, db
 from ..models import AssetUpdate
@@ -201,6 +201,16 @@ def list_assets(project_id: str | None = None, q: str | None = None,
                     f"LIMIT ? OFFSET ?", (*params, limit, offset))
     by_asset, by_host = _finding_buckets(sorted({row["project_id"] for row in rows}))
     items = [serialize_asset(row, by_asset, by_host) for row in rows]
+    for pid in {a["project_id"] for a in items}:
+        extra = monitoring.feed_services(pid)
+        ids = [a["id"] for a in items if a["project_id"] == pid and a["id"] in extra]
+        if not ids:
+            continue
+        marks = ",".join("?" for _ in ids)
+        for s in db.query(f"SELECT asset_id,port,protocol FROM asset_services WHERE asset_id IN ({marks})", ids):
+            extra[s["asset_id"]].pop((s["port"],s["protocol"]), None)
+        for a in items:
+            a["service_count"] += len(extra.get(a["id"], {}))
     return {"items": items, "total": total, "limit": limit, "offset": offset,
             "facets": facets(conditions)}
 
@@ -223,6 +233,8 @@ def get_asset(asset_id: str):
     from ..core.policies import Review
     review = Review(row["project_id"])
     asset["os_support"] = review.lookup("os",asset["os_name"],asset["os_version"])
+    monitoring.merge_services(services, monitoring.feed_services(row["project_id"]).get(asset_id, {}))
+    asset["service_count"] = len(services)
     for service in services:
         service["support"] = review.lookup("service",service["product"],service["version"])
     asset["services"] = services
@@ -316,6 +328,16 @@ def scan_assets(scan_id: str) -> dict:
         known.add(host.lower())
     by_asset, by_host = _finding_buckets([project_id])
     items = [serialize_asset(row, by_asset, by_host) for row in rows]
+    for pid in {a["project_id"] for a in items}:
+        extra = monitoring.feed_services(pid)
+        ids = [a["id"] for a in items if a["project_id"] == pid and a["id"] in extra]
+        if not ids:
+            continue
+        marks = ",".join("?" for _ in ids)
+        for s in db.query(f"SELECT asset_id,port,protocol FROM asset_services WHERE asset_id IN ({marks})", ids):
+            extra[s["asset_id"]].pop((s["port"],s["protocol"]), None)
+        for a in items:
+            a["service_count"] += len(extra.get(a["id"], {}))
     return {"scan_id": scan_id, "project_id": project_id, "items": items, "total": len(items)}
 
 
@@ -330,7 +352,7 @@ def add_inventory(asset_id: str, snapshot: inventory.Snapshot):
 
 
 @router.get("/assets/{asset_id}/inventory")
-def get_inventory(asset_id: str, source: Literal["management", "ssh", "xccdf"] = "management",
+def get_inventory(asset_id: str, source: Literal["management", "ssh", "xccdf", "oval"] = "management",
                   q: str = Query("", max_length=200), limit: int = Query(100, ge=1, le=500),
                   offset: int = Query(0, ge=0),
                   view: Literal["all", "updates", "advisories", "expired", "changes"] = "all"):
@@ -375,7 +397,7 @@ def monitor(project_id: str, stale_days: int = Query(7, ge=1, le=3650)):
 
 
 @router.get("/assets/{asset_id}/inventory/report", response_class=HTMLResponse)
-def inventory_report(asset_id: str, source: Literal["management", "ssh", "xccdf"] = "management"):
+def inventory_report(asset_id: str, source: Literal["management", "ssh", "xccdf", "oval"] = "management"):
     """Download a self-contained, printable inventory review."""
     asset = _asset_row(asset_id)
     data = inventory.current(asset_id, source)
@@ -396,5 +418,14 @@ def add_audit(asset_id: str, xml: str = Body(embed=True, max_length=4_194_304)):
     asset = _asset_row(asset_id)
     try:
         return ingest(asset, xml)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/assets/{asset_id}/inventory/oval")
+def add_oval(asset_id: str, xml: str = Body(embed=True, max_length=4_194_304)):
+    from ..core.audit_import import ingest_oval
+    try:
+        return ingest_oval(_asset_row(asset_id), xml)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

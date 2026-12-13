@@ -45,12 +45,7 @@ function normalize(schedule) {
   };
 }
 
-function nextRun(schedule) {
-  if (schedule.next_run_at) return schedule.next_run_at;
-  const base = schedule.last_run_at ? new Date(schedule.last_run_at) : new Date();
-  if (Number.isNaN(base.getTime())) return null;
-  return new Date(base.getTime() + Number(schedule.interval_hours || 24) * 3600 * 1000).toISOString();
-}
+const DAYS=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 
 export async function schedulesView(ctx) {
   const { outlet } = ctx;
@@ -166,7 +161,7 @@ export async function schedulesView(ctx) {
             <th style="width:140px">Last run</th><th style="width:84px">Enabled</th><th style="width:150px"></th>
           </tr></thead>
           <tbody>${rows.map((schedule) => {
-            const next = nextRun(schedule);
+            const next = schedule.enabled && schedule.next_run_at;
             const nextDate = next ? new Date(next) : null;
             const dueSoon = nextDate && !Number.isNaN(nextDate.getTime()) && nextDate.getTime() - Date.now() < 3600 * 1000 && nextDate.getTime() > Date.now();
             return `<tr data-schedule="${esc(schedule.id)}">
@@ -181,7 +176,9 @@ export async function schedulesView(ctx) {
               </td>
               <td data-label="Project"><a href="#/projects/${esc(schedule.project_id)}">${esc(schedule.project_name || projectName(schedule.project_id))}</a></td>
               <td data-label="Profile">${profileChip(schedule.profile)}</td>
-              <td data-label="Interval"><span class="interval-pill">${icon("clock")}${esc(intervalLabel(schedule.interval_hours))}</span></td>
+              <td data-label="Interval"><span class="interval-pill">${icon("clock")}${esc(intervalLabel(schedule.interval_hours))}</span>
+                <div class="cell-sub">${schedule.weekdays?.length===7?"Every day":(schedule.weekdays||[]).map(i=>DAYS[i]).join(" ")} UTC</div>
+                ${schedule.expires_at?`<div class="cell-sub">Ends ${esc(fmtDateTime(schedule.expires_at))}</div>`:""}</td>
               <td data-label="Next run"><div class="sched-time">${nextDate && !Number.isNaN(nextDate.getTime()) ? fmtDateTime(nextDate) : "—"}${dueSoon ? `<small style="color:var(--amber-text);font-weight:600">due soon</small>` : `<small>${nextDate ? timeAgo(nextDate) : ""}</small>`}</div></td>
               <td data-label="Last run"><div class="sched-time">${schedule.last_run_at ? timeAgo(schedule.last_run_at) : "Never"}${schedule.last_scan_id ? `<small><a href="#/scans/${esc(schedule.last_scan_id)}">View scan ${icon("external")}</a></small>` : ""}</div></td>
               <td data-label="Enabled">
@@ -267,8 +264,7 @@ export async function schedulesView(ctx) {
     const next = box.checked;
     box.disabled = true;
     try {
-      await api.updateSchedule(id, { enabled: next });
-      schedule.enabled = next;
+      Object.assign(schedule,normalize(await api.updateSchedule(id,{enabled:next})));
       toast(next ? "Schedule enabled" : "Schedule paused", "success", { timeout: 2400 });
       render();
     } catch (error) {
@@ -319,6 +315,12 @@ export async function schedulesView(ctx) {
       <div class="field"><label for="sf-enabled">Status</label>
         <div class="row" style="gap:8px;margin-top:2px"><label class="switch"><input type="checkbox" id="sf-enabled" ${schedule?.enabled === false ? "" : "checked"}><span class="track"></span></label><span class="small">Enabled</span></div>
         <span class="hint">Enabled schedules run automatically when due.</span></div>
+      <div class="field full"><label>Permitted start days · UTC</label>
+        <div class="row wrap" style="gap:12px">${DAYS.map((day,i)=>`<label class="check"><input type="checkbox" data-day="${i}" ${!schedule?.weekdays||schedule.weekdays.includes(i)?"checked":""}>${day}</label>`).join("")}</div>
+        <span class="hint">Blocked dates defer the next start to the same UTC time on an allowed day. Limits also apply to Run now.</span></div>
+      <div class="field full"><label for="sf-end">Authorization expires · UTC (optional)</label>
+        <input class="input" type="datetime-local" step="1" id="sf-end" value="${schedule?.expires_at?new Date(schedule.expires_at).toISOString().slice(0,19):""}">
+        <span id="sf-preview" class="hint" aria-live="polite"></span></div>
       <div class="field"><label for="sf-credential">SSH credential</label>
         <select class="select" id="sf-credential"><option value="">Unauthenticated scan</option></select>
         <span class="hint">Optional read-only credentialed inventory.</span></div>
@@ -343,6 +345,26 @@ export async function schedulesView(ctx) {
       body,
       footer: `<button class="btn btn-ghost" type="button" data-modal-close>Cancel</button><button class="btn btn-primary" type="button" data-save>${editing ? "Save schedule" : "Create schedule"}</button>`,
       onMount(panel, close) {
+        const permitted=()=>[...panel.querySelectorAll("[data-day]:checked")].map(box=>Number(box.dataset.day));
+        const expiration=()=>panel.querySelector("#sf-end").value ? panel.querySelector("#sf-end").value+"Z" : null;
+        function preview(){
+          const list=[], days=permitted(), end=expiration();
+          const duration=Number(panel.querySelector("#sf-interval").value)*3600000;
+          let start=Date.now();
+          if(schedule?.enabled && schedule.next_run_at && duration===schedule.interval_hours*3600000 &&
+            String(days)===String(schedule.weekdays) && (Date.parse(end)||0)===(Date.parse(schedule.expires_at)||0)){
+            start=Date.parse(schedule.next_run_at)-duration;
+          }
+          for(let i=0;days.length && i<3;i++){
+            start+=duration;
+            while(!days.includes((new Date(start).getUTCDay()+6)%7)) start+=86400000;
+            if(end && start>=Date.parse(end)) break;
+            list.push(new Date(start).toISOString().slice(0,16).replace("T"," "));
+          }
+          panel.querySelector("#sf-preview").textContent=!panel.querySelector("#sf-enabled").checked?"Paused":list.length?"Estimated starts (UTC) · "+list.join(" / "):"No permitted start";
+        }
+        panel.addEventListener("change",preview);
+        preview();
         const projectSelect = panel.querySelector("#sf-project");
         const targetsBox = panel.querySelector("#sf-targets");
         const loadTargets = async (projectId) => {
@@ -405,6 +427,7 @@ export async function schedulesView(ctx) {
             authorization: { confirmed },
             name,
             profile: panel.querySelector("#sf-profile").value,
+            weekdays:permitted(), expires_at:expiration(),
             interval_hours: Number(panel.querySelector("#sf-interval").value),
             enabled: panel.querySelector("#sf-enabled").checked,
             target_ids: chosen,

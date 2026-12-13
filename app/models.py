@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, StrictInt
 
 # v3 lifecycle plus the two v2 legacy values (normalized on write/read):
 #   accepted -> accepted_risk, confirmed -> triaged
@@ -159,7 +159,19 @@ class CredentialUpdate(BaseModel):
 # --------------------------------------------------------------- schedules
 
 
-class ScheduleCreate(BaseModel):
+class ScheduleLimits(BaseModel):
+    expires_at: AwareDatetime | None = None
+    weekdays: list[StrictInt] = Field(default_factory=lambda: list(range(7)), min_length=1, max_length=7)
+
+    @field_validator("weekdays")
+    @classmethod
+    def allowed_days(cls, value):
+        if len(set(value)) != len(value) or not set(value) <= set(range(7)):
+            raise ValueError("Choose distinct UTC weekdays from Monday (0) to Sunday (6)")
+        return sorted(value)
+
+
+class ScheduleCreate(ScheduleLimits):
     authorization: Authorization = Field(default_factory=Authorization)
     project_id: str
     name: str = Field(min_length=1, max_length=120)
@@ -171,7 +183,7 @@ class ScheduleCreate(BaseModel):
     enabled: bool = True
 
 
-class ScheduleUpdate(BaseModel):
+class ScheduleUpdate(ScheduleLimits):
     authorization: Authorization | None = None
     name: str | None = Field(default=None, min_length=1, max_length=120)
     profile: Literal["quick", "standard", "deep", "custom"] | None = None

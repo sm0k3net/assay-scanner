@@ -1,0 +1,19 @@
+<oval_results xmlns="http://oval.mitre.org/XMLSchema/oval-results-5"
+              xmlns:c="http://oval.mitre.org/XMLSchema/oval-common-5">
+  <generator><c:timestamp>2025-02-02T12:00:00Z</c:timestamp></generator>
+  <oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+    <definitions>
+      <definition id="oval:example.test:def:1" version="2" class="compliance"/>
+      <definition id="oval:example.test:def:2" version="1" class="compliance"/>
+    </definitions>
+  </oval_definitions>
+  <results><system>
+    <definitions>
+      <definition definition_id="oval:example.test:def:1" version="2" result="false"/>
+      <definition definition_id="oval:example.test:def:2" version="1" result="unknown"/>
+    </definitions>
+    <oval_system_characteristics xmlns="http://oval.mitre.org/XMLSchema/oval-system-characteristics-5">
+      <system_info><primary_host_name>server.example.test</primary_host_name></system_info>
+    </oval_system_characteristics>
+  </system></results>
+</oval_results>

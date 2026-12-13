@@ -6,8 +6,6 @@ import {
   esc, icon, fmtNumber, emptyState, errorCard, skeletonPage, toast, writeQuery,
 } from "../ui.js";
 
-const COLUMN = { project: 0, network: 1, domain: 1, dns: 1, ip: 2, asset: 2, service: 3 };
-const COL_X = [30, 210, 420, 700];
 const NODE_W = 170;
 const NODE_H = 62;
 
@@ -40,53 +38,17 @@ function nodeStyle(type, severity) {
   return { fill, stroke, dot: stroke };
 }
 
-function layout(nodes, edges) {
-  const domains = nodes.filter((node) => ["domain", "dns"].includes(node.type));
-  if (domains.length > 6) {
-    // Public estates can have many subdomains; fan them into a compact grid
-    // instead of one unreadable vertical column.
-    const positions = new Map();
-    const perColumn = 4;
-    const gapX = 205;
-    const gapY = 82;
-    const startX = 150;
-    const startY = 42;
-    domains.forEach((node, index) => {
-      positions.set(node.id, {
-        x: startX + Math.floor(index / perColumn) * gapX,
-        y: startY + (index % perColumn) * gapY,
-        node,
-      });
-    });
-    const others = nodes.filter((node) => !domains.includes(node));
-    const otherX = startX + Math.max(1, Math.ceil(domains.length / perColumn)) * gapX + 40;
-    const project = others.find((node) => node.type === "project");
-    if (project) positions.set(project.id, { x: 24, y: 180, node: project });
-    let row = 0;
-    others.filter((node) => node.type !== "project").forEach((node) => {
-      const x = node.type === "service" ? otherX + 200 : otherX;
-      positions.set(node.id, { x, y: 50 + row * 78, node });
-      row += 1;
-    });
-    const height = Math.max(520, 90 + Math.max(4, row) * 78);
-    return { positions, height, width: otherX + 430 };
-  }
-  const byColumn = { 0: [], 1: [], 2: [], 3: [] };
-  nodes.forEach((node) => { (byColumn[COLUMN[node.type] ?? 2] || byColumn[2]).push(node); });
+function layout(nodes) {
+  const layers = ["project","network","domain","dns","ip","asset","service"];
+  const columns = layers.map(type=>nodes.filter(n=>n.type===type)).filter(c=>c.length);
+  const other = nodes.filter(n=>!layers.includes(n.type));
+  if (other.length) columns.push(other);
+  const height = Math.max(380, 48 + Math.max(1,...columns.map(c=>c.length))*84);
   const positions = new Map();
-  let maxRows = 1;
-  Object.values(byColumn).forEach((list) => { maxRows = Math.max(maxRows, list.length); });
-  const gap = 90;
-  const height = Math.max(420, 110 + maxRows * gap);
-  Object.entries(byColumn).forEach(([col, list]) => {
-    const x = COL_X[Number(col)] ?? 420;
-    const total = list.length;
-    const startY = 55 + ((maxRows - total) * gap) / 2;
-    list.forEach((node, index) => {
-      positions.set(node.id, { x, y: startY + index * gap, node });
-    });
-  });
-  return { positions, height, width: 1020 };
+  columns.forEach((column,i)=>column.forEach((node,j)=>{
+    positions.set(node.id,{x:28+i*254,y:(height-column.length*84)/2+10+j*84});
+  }));
+  return {positions,height,width:56+NODE_W+254*(columns.length-1)};
 }
 
 function edgePath(a, b) {
@@ -106,12 +68,8 @@ function graphSvg(payload) {
     const source = positions.get(edge.source);
     const target = positions.get(edge.target);
     if (!source || !target) return "";
-    const mx = (source.x + NODE_W + target.x) / 2;
-    const my = (source.y + target.y + NODE_H) / 2;
-    return `<g class="topo-edge">
-      <path d="${edgePath(source, target)}" fill="none" stroke="#cbd5e1" stroke-width="1.4"/>
-      <rect x="${mx - 20}" y="${my - 9}" width="40" height="17" rx="5" fill="#ffffff" stroke="#e5e9f0"/>
-      <text x="${mx}" y="${my + 3}" text-anchor="middle" font-size="9" fill="#64748b" font-family="ui-monospace, Menlo, monospace">${esc(short(edge.label || "", 10))}</text>
+    return `<g class="topo-edge" data-from="${esc(edge.source)}" data-to="${esc(edge.target)}">
+      <title>${esc(edge.label)}</title><path d="${edgePath(source,target)}" fill="none" stroke="#b2c4d3" stroke-width="1.5"/>
     </g>`;
   }).join("");
   const nodeMarkup = nodes.map((node) => {
@@ -119,8 +77,6 @@ function graphSvg(payload) {
     if (!pos) return "";
     const sev = severityOf(node);
     const style = nodeStyle(node.type, sev);
-    const assetId = node.type === "asset" ? String(node.id || "").replace(/^asset:/, "") : "";
-    const href = assetId ? `#/assets/${encodeURIComponent(assetId)}` : "";
     const sub = node.sublabel || node.os || node.host || "";
     const meta = node.type === "service"
       ? `${node.port ? `${node.port}/` : ""}${node.service || ""}`
@@ -128,7 +84,8 @@ function graphSvg(payload) {
       : node.type === "domain" ? (node.sublabel || "domain")
       : node.type === "dns" ? (node.sublabel || "DNS record")
       : node.type === "ip" ? (node.sublabel || "IP address") : "";
-    return `<g class="topo-node" data-node="${esc(node.id)}" transform="translate(${pos.x},${pos.y})" ${href ? `data-href="${esc(href)}" tabindex="0" role="link"` : ""}>
+    return `<g class="topo-node" data-node="${esc(node.id)}" transform="translate(${pos.x},${pos.y})" tabindex="0" role="button" aria-label="${esc(node.type+" "+node.label)}">
+      <title>${esc(node.label)}</title>
       <rect width="${NODE_W}" height="${NODE_H}" rx="10" fill="${style.fill}" stroke="${style.stroke}" stroke-width="1.2"/>
       <circle cx="14" cy="16" r="4" fill="${style.dot}"/>
       <text x="25" y="19" font-size="11.5" font-weight="700" fill="#0f172a">${esc(short(node.label, 23))}</text>
@@ -136,7 +93,7 @@ function graphSvg(payload) {
       <text x="12" y="51" font-size="9" fill="${style.stroke}" font-weight="600">${esc(short(meta, 32))}</text>
     </g>`;
   }).join("");
-  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Network topology" xmlns="http://www.w3.org/2000/svg">
+  return `<svg viewBox="0 0 ${width} ${height}" role="group" aria-label="Network topology" xmlns="http://www.w3.org/2000/svg">
     <g>${edgeMarkup}</g><g>${nodeMarkup}</g>
   </svg>`;
 }
@@ -214,7 +171,7 @@ export async function topologyView(ctx) {
       </div>
     </section>
     <section class="card mt-16">
-      <div class="card-head"><div><h2 class="card-title">Asset graph</h2><p class="card-sub">Project or scan scope; click an asset to open its inventory record</p></div>
+      <div class="card-head"><div><h2 class="card-title">Asset graph</h2><p class="card-sub">Select a node to inspect its evidence and connections</p></div>
         <div class="row" style="gap:6px">
           <button class="btn btn-ghost btn-sm" type="button" id="tp-zoom-out" aria-label="Zoom out">−</button>
           <button class="btn btn-ghost btn-sm" type="button" id="tp-fit">Fit</button>
@@ -228,6 +185,11 @@ export async function topologyView(ctx) {
             <span><i style="background:#64748b"></i>IP</span><span><i style="background:#dc2626"></i>Critical</span>
             <span><i style="background:#ea580c"></i>High</span>
           </div>
+          <div class="row wrap mb-12" style="gap:8px">
+            <input type="search" class="input" id="tp-search" aria-label="Find graph nodes" placeholder="Find host, service or network…">
+            <select class="select" id="tp-jump" aria-label="Inspect graph node"></select>
+          </div>
+          <aside id="tp-card" hidden aria-live="polite"></aside>
           <div class="topo-viewport" id="tp-viewport" aria-label="Interactive asset graph. Drag to pan, scroll to zoom.">
             <div class="topo-stage" id="tp-stage">${graphSvg(payload)}</div>
           </div>
@@ -289,7 +251,7 @@ export async function topologyView(ctx) {
     graph.style.width = `${width}px`;
     graph.style.height = "auto";
     const pad = 26;
-    scale = Math.max(0.5, Math.min((rect.width - pad * 2) / width,
+    scale = Math.max(0.001, Math.min((rect.width - pad * 2) / width,
                                    (rect.height - pad * 2) / height, 1.35));
     tx = Math.max(12, (rect.width - width * scale) / 2);
     ty = Math.max(12, (rect.height - height * scale) / 2);
@@ -299,7 +261,7 @@ export async function topologyView(ctx) {
   function zoomAt(clientX, clientY, factor) {
     if (!viewport) return;
     const rect = viewport.getBoundingClientRect();
-    const next = Math.max(0.35, Math.min(2.8, scale * factor));
+    const next = Math.max(0.001, Math.min(2.8, scale * factor));
     if (next === scale) return;
     const px = (clientX - rect.left - tx) / scale;
     const py = (clientY - rect.top - ty) / scale;
@@ -325,7 +287,7 @@ export async function topologyView(ctx) {
   }, { passive: false });
 
   viewport?.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.target.closest(".topo-node")) return;
     dragging = true;
     moved = false;
     startX = event.clientX;
@@ -357,13 +319,66 @@ export async function topologyView(ctx) {
     if (suppressClick) { event.preventDefault(); event.stopPropagation(); }
   }, true);
 
-  outlet.querySelectorAll(".topo-node[data-href]").forEach((node) => {
-    const go = () => { if (!suppressClick) routerNavigate(node.dataset.href.replace(/^#/, "")); };
-    node.addEventListener("click", go);
-    node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); } });
-  });
-
-  requestAnimationFrame(fitGraph);
+  if (graph) {
+    const nodes=new Map(payload.nodes.map(n=>[n.id,n]));
+    const elements=new Map([...graph.querySelectorAll(".topo-node")].map(el=>[el.dataset.node,el]));
+    const card=outlet.querySelector("#tp-card"), search=outlet.querySelector("#tp-search"), jump=outlet.querySelector("#tp-jump");
+    function inspect(id) {
+      const node=nodes.get(id);
+      const links=payload.edges.filter(e=>e.source===id || e.target===id);
+      const neighbor=e=>e.source===id?e.target:e.source;
+      const related=new Set(links.map(neighbor));
+      for(const [key,el] of elements){
+        el.classList.toggle("selected",key===id);
+        el.classList.toggle("dim",!!node && key!==id && !related.has(key));
+        el.setAttribute("aria-pressed",String(key===id));
+      }
+      graph.querySelectorAll(".topo-edge").forEach(el=>{
+        const active=[el.dataset.from,el.dataset.to].includes(id);
+        el.classList.toggle("selected",active);
+        el.classList.toggle("dim",!!node && !active);
+      });
+      card.hidden=!node;
+      jump.value=id || "";
+      if(!node){fitGraph();return;}
+      const asset=node.type==="asset"?node:node.type==="service"?nodes.get([...related].find(k=>nodes.get(k)?.type==="asset")):null;
+      const aid=asset?.id.slice(6);
+      const filters=new URLSearchParams({project:payload.scope.project_id,status:"all"});
+      if(aid) filters.set("asset",aid);
+      if(scanId) filters.set("scan",scanId);
+      card.innerHTML=`<div class="row wrap" style="gap:10px"><span class="chip">${esc(node.type)}</span>
+        <strong>${esc(node.label)}</strong><span class="muted">${esc([node.sublabel,node.source,node.exposure].filter(Boolean).join(" · "))}</span>
+        <div class="spacer"></div>
+        ${aid?`<a class="btn btn-subtle btn-sm" href="#/assets/${encodeURIComponent(aid)}">Open asset</a>`:""}
+        ${aid||node.type==="project"?`<a class="btn btn-subtle btn-sm" href="#/findings?${esc(filters.toString())}">${aid?"Asset":"Project"} findings</a>`:""}
+        <button class="btn btn-ghost btn-sm" data-close>Close</button></div>
+        <p>${links.length} connections ${asset?` · Asset findings · ${Object.entries(asset.severity).map(([k,v])=>esc(v+" "+k)).join(" · ")} · ${asset.kev} KEV · ${asset.eol} EOL`:""}</p>
+        <div class="row wrap tp-links">${links.map(e=>`<button class="btn btn-ghost btn-sm" data-next="${esc(neighbor(e))}">${e.source===id?"→":"←"} ${esc(e.label)} · ${esc(nodes.get(neighbor(e))?.label)}</button>`).join("")}</div>`;
+      const pos=elements.get(id).transform.baseVal.getItem(0).matrix;
+      scale=Math.max(1,scale);
+      tx=viewport.clientWidth/2-(pos.e+NODE_W/2)*scale;
+      ty=viewport.clientHeight/2-(pos.f+NODE_H/2)*scale;
+      applyTransform();
+    }
+    card.onclick=e=>{
+      if(e.target.hasAttribute("data-close")) inspect(null);
+      if(e.target.dataset.next) inspect(e.target.dataset.next);
+    };
+    search.oninput=()=>{
+      const q=search.value.trim().toLowerCase();
+      const matches=payload.nodes.filter(n=>[n.label,n.type,n.sublabel,n.host,n.ip,n.port].join(" ").toLowerCase().includes(q));
+      jump.innerHTML=`<option value="">${matches.length} matching nodes</option>`+matches.map(n=>`<option value="${esc(n.id)}">${esc(n.type+" · "+n.label+" "+(n.host||""))}</option>`).join("");
+    };
+    search.oninput();
+    search.onkeydown=e=>{if(e.key==="Enter" && jump.options[1]) inspect(jump.options[1].value);};
+    jump.onchange=()=>inspect(jump.value);
+    for(const [id,el] of elements){
+      el.onclick=()=>{if(!suppressClick) inspect(id);};
+      el.onkeydown=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();inspect(id);}};
+    }
+    outlet.addEventListener("keydown",e=>{if(e.key==="Escape") inspect(null);},{signal:ctx.signal});
+    requestAnimationFrame(()=>{fitGraph();if(nodes.has(params.get("node"))) inspect(params.get("node"));});
+  }
   outlet.querySelector("#tp-copy")?.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(mermaid); toast("Mermaid copied", "success", { timeout: 1800 }); }
     catch { toast("Clipboard unavailable", "error"); }

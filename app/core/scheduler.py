@@ -58,6 +58,29 @@ def parse_iso(value: str | None) -> datetime | None:
 # ----------------------------------------------------------------- queries
 
 
+def days(row):
+    return db.loads(row.get("weekdays"), list(range(7)))
+
+
+def allowed_time(row, moment):
+    end = parse_iso(row.get("expires_at"))
+    return (not end or moment < end) and moment.weekday() in days(row)
+
+
+def upcoming(row, now):
+    candidate = now + timedelta(hours=int(row["interval_hours"]))
+    for _ in range(7):
+        if allowed_time(row, candidate):
+            return iso(candidate)
+        candidate += timedelta(days=1)
+    return None
+
+
+def rearm(row, now):
+    due = upcoming(row, now) if row.get("enabled") else None
+    return {"next_run_at": due, "enabled": int(bool(due))}
+
+
 def serialize(row: dict) -> dict:
     enabled = bool(row.get("enabled"))
     return {
@@ -68,7 +91,7 @@ def serialize(row: dict) -> dict:
         "tools": db.loads(row.get("tools"), []),
         "options": scanning.public_options(db.loads(row.get("options"), {})),
         "interval_hours": int(row.get("interval_hours") or 24),
-        "enabled": enabled,
+        "enabled": enabled, "expires_at": row.get("expires_at"), "weekdays": days(row),
         "last_run_at": row.get("last_run_at"), "next_run_at": row.get("next_run_at"),
         "last_scan_id": row.get("last_scan_id"),
         "last_scan_status": row.get("last_scan_status"),
@@ -153,14 +176,20 @@ def create_schedule(payload: ScheduleCreate) -> dict:
     schedule_id = db.uid("sch_")
     ts = db.now()
     now = utcnow()
+    limits = {"weekdays": db.dumps(payload.weekdays),
+              "expires_at": iso(payload.expires_at) if payload.expires_at else None}
+    due = upcoming(dict(limits, interval_hours=interval), now)
+    if payload.enabled and not due:
+        raise ValueError("No allowed run before expiration")
     db.insert("schedules", {
+        **limits,
         "id": schedule_id, "project_id": project["id"], "name": name[:120],
         "profile": payload.profile,
         **_approval(project["id"], payload.target_ids, payload.authorization),
         "tools": db.dumps(_clean_list(payload.tools)), "options": db.dumps(safe_options),
         "interval_hours": interval, "enabled": 1 if payload.enabled else 0,
         "last_run_at": None,
-        "next_run_at": next_run(interval, now) if payload.enabled else None,
+        "next_run_at": due if payload.enabled else None,
         "last_scan_id": None, "created_at": ts, "updated_at": ts,
     })
     db.audit("schedule.created",
@@ -192,14 +221,21 @@ def update_schedule(schedule_id: str, payload) -> dict:
     if data.get("enabled") is not None:
         enabled = 1 if data["enabled"] else 0
         update["enabled"] = enabled
-    if (set(update) & {"profile", "target_ids", "tools", "options"}
+    if "expires_at" in data:
+        update["expires_at"] = iso(data["expires_at"]) if data["expires_at"] else None
+    if "weekdays" in data:
+        update["weekdays"] = db.dumps(data["weekdays"])
+    if (set(update) & {"weekdays", "expires_at", "profile", "target_ids", "tools", "options"}
             or data.get("authorization") or (enabled and not row.get("approval"))):
         ids = db.loads(update.get("target_ids", row["target_ids"]), [])
         update.update(_approval(row["project_id"], ids, payload.authorization))
-    interval = update.get("interval_hours", int(row.get("interval_hours") or 24))
-    now = utcnow()
-    # Any update re-arms the schedule; disabling clears the due time.
-    update["next_run_at"] = next_run(interval, now) if enabled else None
+    if not enabled:
+        update["next_run_at"] = None
+    elif any(update.get(k, row.get(k)) != row.get(k)
+             for k in ("enabled", "interval_hours", "expires_at", "weekdays")):
+        update["next_run_at"] = upcoming({**row, **update}, utcnow())
+        if not update["next_run_at"]:
+            raise ValueError("No allowed run before expiration")
     update["updated_at"] = db.now()
     db.update("schedules", schedule_id, update)
     db.audit("schedule.updated",
@@ -249,13 +285,14 @@ def _active_scan(scan_id: str | None) -> bool:
 
 def create_scan_for_schedule(row: dict, source: str = "scheduler") -> dict:
     """Create one scan for a schedule and advance its bookkeeping."""
+    if not allowed_time(row, utcnow()):
+        raise ValueError("Outside approved UTC weekdays or past expiration")
     payload = build_scan_payload(row)
     scan = scanning.create_scan(payload, approved_scope=db.loads(row["approval"], {})["scope"])
     now = utcnow()
-    interval = int(row.get("interval_hours") or 24)
     db.update("schedules", row["id"], {
         "last_run_at": iso(now), "last_scan_id": scan["id"],
-        "next_run_at": next_run(interval, now), "updated_at": db.now(),
+        **rearm(row, now), "updated_at": db.now(),
     })
     db.audit("schedule.ran", f"scan_id={scan['id']} source={source}",
              scan_id=scan["id"], project_id=row["project_id"])
@@ -303,6 +340,12 @@ def process_due(now: datetime | None = None) -> list[dict]:
                          f"id={row['id']} name={row.get('name') or ''} project missing",
                          project_id=row["project_id"])
                 continue
+            stamp = now or utcnow()
+            if not allowed_time(row, stamp):
+                db.update("schedules", row["id"], {**rearm(row, stamp), "updated_at": db.now()})
+                db.audit("schedule.restricted", f"id={row['id']} outside permitted dates",
+                         project_id=row["project_id"])
+                continue
             if _active_scan(row.get("last_scan_id")):
                 # No duplicate scans: wait for the previous scheduled scan.
                 continue
@@ -310,7 +353,7 @@ def process_due(now: datetime | None = None) -> list[dict]:
         except Exception as exc:  # keep the scheduler alive; do not spin
             stamp = utcnow()
             db.update("schedules", row["id"], {
-                "next_run_at": next_run(int(row.get("interval_hours") or 24), stamp),
+                **rearm(row, stamp),
                 "updated_at": db.now(),
             })
             db.audit("schedule.failed", f"id={row['id']} error={str(exc)[:300]}",

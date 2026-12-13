@@ -210,3 +210,140 @@ def test_oversize_and_partial_service(site):
         c.post(url + "/feeds", json=feed).json()["events"][0]["kind"]
         == "services_changed"
     )
+
+
+def test_csv_preview_and_graph(site):
+    c, pid, url = site
+    csv = dict(
+        name="managed",
+        zone="internal",
+        observed_at="2025-01-01T12:00:00Z",
+        text="host,port,service,version\nServer.example.test,443,Web,2\nserver.example.test.,443,Web,2\nother.example.test,,,",
+    )
+    preview = c.post(url + "/csv", json=csv)
+    assert preview.json() == dict(
+        hosts=2, services=1, matched=1, outside=["other.example.test"]
+    )
+    assert not c.get(url).json()["feeds"]
+    csv["commit"] = True
+    assert (
+        c.post(
+            url + "/csv",
+            json=dict(csv, text=csv["text"] + "\nserver.example.test,443,Mail,3"),
+        ).status_code
+        == 409
+    )
+    assert c.post(url + "/csv", json=csv).is_success
+    assets = c.get("/api/assets", params=dict(project_id=pid)).json()["items"]
+    assert len(assets) == 1 and assets[0]["service_count"] == 1
+    detail = c.get("/api/assets/" + assets[0]["id"]).json()
+    assert detail["services"][0]["source"] == "internal/managed"
+    graph = c.get(f"/api/projects/{pid}/topology").json()
+    assert graph["stats"]["services"] == 1
+    assert any(n.get("port") == 443 for n in graph["nodes"])
+
+
+def test_oval_control_evidence(site):
+    c, pid, url = site
+    aid = db.uid("ast_")
+    db.insert("assets", dict(id=aid, project_id=pid, host="server.example.test"))
+    path = f"/api/assets/{aid}/inventory"
+    policy = sample("policy")
+    assert c.put(url + "/policy", json=policy).is_success
+    xml = (samples / "oval.xml").read_text()
+    for old, new in [
+        ("server.example", "other.example"),
+        ("compliance", "vulnerability"),
+        ('version="2"', 'version="3"'),
+        ("false", "bad"),
+        ("<oval_results", "<!DOCTYPE foo><oval_results"),
+    ]:
+        assert (
+            c.post(path + "/oval", json={"xml": xml.replace(old, new)}).status_code
+            == 422
+        )
+    result = c.post(path + "/oval", json={"xml": xml})
+    assert result.is_success, result.text
+    data = c.get(path + "?source=oval").json()["snapshot"]["baseline"]
+    assert data["failed"] == data["unknown"] == 1
+    assert len(data["controls"]) == 7
+    assert (
+        next(r["result"] for r in data["controls"] if r["framework"] == "PCI DSS")
+        == "fail"
+    )
+    html = c.get(path + "/report?source=oval").text
+    assert "Control evidence" in html and "Suggested action" in html
+    assert "Software register" not in html
+    index = c.get(
+        "/api/reports/inventory", params={"project_id": pid, "q": "Audit records"}
+    ).json()
+    assert index["total"] == 1 and index["items"][0]["asset_id"] == aid
+    policy["profiles"][-1]["rules"][0]["oval_version"] = 4
+    assert c.put(url + "/policy", json=policy).is_success
+    assert "Control evidence" not in c.get(path + "/report?source=oval").text
+
+
+def test_restricted_schedule(site, monkeypatch):
+    from app.core import scheduler
+
+    c, pid, url = site
+    friday = datetime(2025, 1, 3, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr(scheduler, "utcnow", lambda: friday)
+    payload = dict(
+        name="Review",
+        project_id=pid,
+        authorization={"confirmed": True},
+        weekdays=[0, 1, 2, 3, 4],
+        expires_at="2025-01-07T10:00:00Z",
+    )
+    assert c.post("/api/schedules", json=dict(payload, weekdays=[])).status_code == 422
+    assert (
+        c.post(
+            "/api/schedules", json=dict(payload, expires_at="2025-01-04T12:00:00Z")
+        ).status_code
+        == 400
+    )
+    row = c.post("/api/schedules", json=payload).json()
+    assert row["next_run_at"] == "2025-01-06T10:00:00+00:00"
+    path = "/api/schedules/" + row["id"]
+    monkeypatch.setattr(scheduler, "utcnow", lambda: friday + timedelta(days=1))
+    assert (
+        c.patch(path, json={"name": "Review 2"}).json()["next_run_at"]
+        == row["next_run_at"]
+    )
+    assert c.patch(path, json={"expires_at": None}).status_code == 400
+    assert c.post(path + "/run-now").status_code == 400
+    monkeypatch.setattr(scheduler, "utcnow", lambda: friday + timedelta(days=4))
+    monkeypatch.setattr(
+        scheduler, "due_schedules", lambda _: [scheduler._row(row["id"])]
+    )
+    assert scheduler.process_due() == []
+    assert not c.get(path).json()["enabled"]
+    assert c.post(path + "/run-now").status_code == 400
+
+
+def test_benchmark_draft():
+    from scripts.benchmark_profile import draft
+
+    xml = """<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="internal">
+    <version>2</version><Profile id="managed"/>
+    <Group><Rule id="r1"><title>Test <b>logging</b></title></Rule></Group>
+    </Benchmark>"""
+    manifest = dict(
+        platform="windows",
+        product="Desktop",
+        release="1",
+        benchmark="internal",
+        revision="2",
+        profile="managed",
+        rules=[{"rule": "r1", "controls": {"SOC 2": ["Demo"]}}],
+    )
+    rule = draft(xml, manifest).profiles[0].rules[0]
+    assert rule.title == "Test logging" and rule.expected is True
+    for change in (
+        dict(revision="3"),
+        dict(rules=[{"rule": "missing"}]),
+        dict(rules=manifest["rules"] * 2),
+    ):
+        with pytest.raises(ValueError):
+            draft(xml, dict(manifest, **change))

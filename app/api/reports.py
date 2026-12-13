@@ -50,19 +50,20 @@ def list_all_reports(project_id: str | None = None, format: str | None = None,
         conditions.append("r.format = ?")
         params.append(format)
     if q:
-        conditions.append("(s.name LIKE ? OR p.name LIKE ? OR r.id LIKE ?)")
+        conditions.append("(s.name LIKE ? OR p.name LIKE ? OR r.id LIKE ? OR r.scan_id LIKE ?)")
         like = f"%{q}%"
-        params.extend([like, like, like])
+        params.extend([like, like, like, like])
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-    total_row = db.query_one(
-        f"""SELECT COUNT(*) AS c FROM reports r JOIN scans s ON s.id = r.scan_id
-            JOIN projects p ON p.id = s.project_id {where}""", params)
-    total = int(total_row["c"]) if total_row else 0
+    breakdown = db.query(
+        f"""SELECT r.format, COUNT(*) AS count, SUM(r.size) AS bytes
+            FROM reports r JOIN scans s ON s.id = r.scan_id
+            JOIN projects p ON p.id = s.project_id {where} GROUP BY r.format""", params)
+    total = sum(r["count"] for r in breakdown)
     rows = db.query(
         f"""SELECT r.*, s.name AS scan_name, s.project_id, p.name AS project_name
            FROM reports r JOIN scans s ON s.id = r.scan_id
            JOIN projects p ON p.id = s.project_id
-           {where} ORDER BY r.created_at DESC LIMIT ? OFFSET ?""",
+           {where} ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?""",
         (*params, limit, offset))
     items = []
     for row in rows:
@@ -71,7 +72,7 @@ def list_all_reports(project_id: str | None = None, format: str | None = None,
         item["project_id"] = row.get("project_id")
         item["project_name"] = row.get("project_name")
         items.append(item)
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+    return {"items": items, "total": total, "breakdown": breakdown, "limit": limit, "offset": offset}
 
 
 @router.get("/scans/{scan_id}/reports")
@@ -113,3 +114,26 @@ def download(report_id: str):
              "pdf": "application/pdf"}.get(row.get("format"), "application/octet-stream")
     return FileResponse(str(path), media_type=media, filename=filename,
                         headers={"Cache-Control": "no-store"})
+
+
+@router.get("/reports/inventory")
+def review_index(project_id: str = "", q: str = "", offset: int = 0, limit: int = 30):
+    """Metadata only. Resolve the latest observation for each asset/source before filtering."""
+    limit, offset = max(1, min(limit, 100)), max(0, offset)
+    base = """
+        FROM assets a JOIN projects p ON p.id=a.project_id
+        JOIN inventory_history h ON h.asset_id=a.id
+        WHERE (?='' OR a.project_id=?) AND h.id=(
+          SELECT id FROM inventory_history i WHERE i.asset_id=a.id AND i.source=h.source
+          ORDER BY observed DESC,id DESC LIMIT 1)
+        AND instr(lower(a.host || ' ' || p.name || ' ' || h.source || ' ' ||
+            coalesce(json_extract(h.payload,'$.baseline.profile'),'')),lower(?))>0"""
+    args = (project_id, project_id, q.strip())
+    count = db.query_one("SELECT count(*) AS n " + base, args)
+    rows = db.query("""
+        SELECT h.asset_id,a.host,p.name AS project,h.source,h.observed,
+          json_extract(h.payload,'$.baseline.profile') AS profile,
+          json_extract(h.payload,'$.baseline.benchmark') AS benchmark,
+          json_array_length(h.payload,'$.packages') AS packages
+        """ + base + " ORDER BY h.observed DESC,h.id DESC LIMIT ? OFFSET ?", (*args, limit, offset))
+    return {"items": rows, "total": count["n"], "limit": limit, "offset": offset}

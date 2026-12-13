@@ -31,6 +31,17 @@ export function mountMonitoring(el, project, signal, reload) {
       <label class="btn btn-subtle btn-sm">Import feed<input type="file" class="sr-only" accept=".json" data-kind="feeds"></label>
       <label class="btn btn-ghost btn-sm">Replace policy<input type="file" class="sr-only" accept=".json" data-kind="policy"></label>
     </div><div role="alert"></div>
+    <details style="margin-top:12px"><summary>Import CSV inventory</summary>
+      <p class="muted">One row per service. Only host is required for a system. Include port and service together. Partial imports preserve absent hosts.</p>
+      <code>host,product,release,port,protocol,service,version</code>
+      <form data-csv class="row wrap mt-16" style="gap:10px">
+        <label>Feed name<input class="input" name="feed" required pattern="[a-zA-Z0-9_.\\-]{1,64}" value="inventory-csv"></label>
+        <label>Zone<select class="select" name="zone"><option>internal</option><option>external</option></select></label>
+        <label>Observed locally<input type="datetime-local" class="input" name="stamp" required></label>
+        <input aria-label="Inventory CSV" type="file" accept=".csv" required>
+        <button class="btn btn-subtle">Preview import</button>
+      </form><div data-preview role="status"></div>
+    </details>
     <details style="margin-top:12px"><summary>Review changes and feeds</summary>
       <p class="muted">A missing host requires two complete inventories. Out-of-scope hosts stay outside project targets.</p>
       <label><input type="checkbox"> Include acknowledged changes</label>
@@ -69,7 +80,34 @@ export function mountMonitoring(el, project, signal, reload) {
       } catch(err) { report(err); }
     }
   };
-  for (const input of el.querySelectorAll("[type=file]")) input.onchange=async ()=>{
+  const csv=get("[data-csv]"), preview=get("[data-preview]");
+  csv.oninput=()=>preview.replaceChildren();
+  csv.onsubmit=async event=>{
+    event.preventDefault();
+    const file=csv.querySelector("input[type=file]").files[0];
+    const fields=new FormData(csv);
+    const send=body=>request(base+"/csv",{signal,method:"POST",body});
+    const submit=csv.querySelector("button");
+    submit.disabled=true;
+    preview.replaceChildren();
+    try {
+      if(file.size>4194304) throw Error("Choose a CSV up to 4 MiB.");
+      const body={name:fields.get("feed"),zone:fields.get("zone"),observed_at:new Date(fields.get("stamp")).toISOString(),text:await file.text()};
+      const result=await send(body);
+      preview.textContent=`${result.hosts} hosts · ${result.matched} in scope · ${result.services} services · ${result.outside.length} outside scope ${result.outside.slice(0,5).join(", ")} `;
+      const save=document.createElement("button");
+      save.className="btn btn-primary btn-sm";
+      save.textContent="Import into "+body.zone+" / "+body.name;
+      save.onclick=async()=>{
+        save.disabled=true;
+        try { await send({...body,commit:true}); if(!signal.aborted) await reload(); }
+        catch(e){ report(e);save.disabled=false; }
+      };
+      preview.append(save);
+    } catch(e){preview.textContent=e.message;}
+    finally {submit.disabled=false;}
+  };
+  for (const input of el.querySelectorAll("[data-kind]")) input.onchange=async ()=>{
     const file=input.files[0];
     input.value="";
     if (!file) return;

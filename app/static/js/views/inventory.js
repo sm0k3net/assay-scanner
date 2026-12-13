@@ -27,8 +27,8 @@ export function mountInventory(el, asset, signal) {
   let offset = 0, sequence = 0;
   el.innerHTML = `<div class="card mb-16" style="padding:18px">
     <div class="row wrap" style="gap:10px"><strong>Software &amp; configuration</strong>
-    <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option><option value="xccdf">XCCDF audit</option></select>
-    <label class="btn btn-ghost btn-sm">Import JSON or XCCDF<input class="sr-only" type="file" accept=".json,.xml,application/json,application/xml"></label>
+    <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option><option value="xccdf">XCCDF audit</option><option value="oval">OVAL compliance</option></select>
+    <label class="btn btn-ghost btn-sm">Import JSON, XCCDF or OVAL<input class="sr-only" type="file" accept=".json,.xml,application/json,application/xml"></label>
     <a hidden class="btn btn-subtle btn-sm" download>Download review</a></div>
     <p role="alert"></p><div aria-live="polite"></div>
     <form class="row wrap" style="gap:8px;margin:12px 0">
@@ -52,7 +52,7 @@ export function mountInventory(el, asset, signal) {
       if (signal.aborted || token !== sequence) return;
       find("form").style.display = s ? "" : "none";
       if (!s) {
-        info.textContent = source.value === "xccdf" ? "Import an XCCDF 1.2 Benchmark XML with one result and a matching project profile." : source.value === "ssh" ? "No SSH package observations for this asset." :
+        info.textContent = source.value === "oval" ? "Import OVAL 5 results with compliance definitions and one matching project profile." : source.value === "xccdf" ? "Import an XCCDF 1.2 Benchmark XML with one result and a matching project profile." : source.value === "ssh" ? "No SSH package observations for this asset." :
           "Import a normalized Linux or Windows management export for " + asset.host + ". Exclude credentials and secrets.";
         return;
       }
@@ -62,8 +62,15 @@ export function mountInventory(el, asset, signal) {
       info.innerHTML = `<p>${esc(s.product)} ${esc(s.release)} · ${s.age_days} days old · ${s.complete ? "Complete" : "Partial"} · ${s.count} packages · OS support ${esc(s.os_support.state)} ${esc(s.os_support.end || "")}</p>
         <p class="muted">${t.updates} updates · ${t.advisory_matches} with advisories · ${t.past_support} past support · ${t.unknown_support} support dates unknown</p>
         ${b ? `<details><summary>${esc(b.benchmark)} ${esc(b.revision)} / ${esc(b.profile)} · ${esc(b.basis)} · ${b.passed} passed · ${b.failed} failed · ${b.unknown} unknown · ${b.excluded} excluded</summary>
-        ${b.checks.map(c => `<p><b>${esc(c.result)} · ${esc(c.rule)} ${esc(c.title)}</b><br>Expected ${esc(c.comparison || "eq")} ${esc(String(c.expected ?? "—"))} · Observed ${esc(String(c.actual ?? "—"))} · ${esc(c.evidence || "Missing evidence")}</p>`).join("")}</details>` : ""}`;
-      if (s.source === "xccdf") {
+        ${b.checks.map(c => `<p><b>${esc(c.result)} · ${esc(c.rule)} ${esc(c.title)}</b><br>Expected ${esc(c.comparison || "eq")} ${esc(String(c.expected ?? "—"))} · Observed ${esc(String(c.actual ?? "—"))} · ${esc(c.evidence || "Missing evidence")}
+          ${c.result==="fail" && c.remediation?`<br>Suggested action · ${esc(c.remediation)}`:""}</p>`).join("")}</details>` : ""}`;
+      if (b?.controls?.length) {
+        info.insertAdjacentHTML("beforeend",`<details><summary>Control evidence · ${b.controls.length} mapped controls</summary>
+          <p>Project mappings alone cannot establish compliance.</p>
+          <div class="table-wrap"><table class="data"><thead><tr><th>Framework</th><th>Control</th><th>Result</th><th>Checks</th></tr></thead>
+          <tbody>${b.controls.map(c=>`<tr><td>${esc(c.framework)}</td><td>${esc(c.control)}</td><td>${esc(c.result)}</td><td>${esc(c.rules.join(", "))}</td></tr>`).join("")}</tbody></table></div></details>`);
+      }
+      if (["oval","xccdf"].includes(s.source)) {
         find("form").style.display = "none";
         return;
       }
@@ -92,8 +99,9 @@ export function mountInventory(el, asset, signal) {
       if (file.size > 4*1024*1024) throw new Error("Choose a JSON or XML file up to 4 MiB.");
       const xml = file.name.toLowerCase().endsWith(".xml");
       const text = await file.text();
-      await request(path+(xml ? "/xccdf" : ""), {method:"POST", body:xml ? {xml:text} : JSON.parse(text), signal});
-      source.value = xml ? "xccdf" : "management";
+      const kind = xml && text.includes("oval-results-5") ? "oval" : "xccdf";
+      await request(path+(xml ? "/"+kind : ""), {method:"POST", body:xml ? {xml:text} : JSON.parse(text), signal});
+      source.value = xml ? kind : "management";
       source.onchange();
     } catch (err) { error.textContent = err.message; }
   };
