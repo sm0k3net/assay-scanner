@@ -588,7 +588,6 @@ class NmapTool(BaseTool):
         "udp_ports": "53,67,68,69,123,137,138,161,162,500,514,623,1434,1900,4500",
         "transport": "tcp",
         "top_ports": None,
-        "args": "",
         "pn": False,
         "timing": 4,
         "scripts": None,
@@ -708,10 +707,6 @@ class NmapTool(BaseTool):
             except (TypeError, ValueError):
                 script_timeout = 120
             argv += ["--script-timeout", f"{script_timeout}s"]
-        extra = str(ctx.tool_opt("args", "") or "").strip()
-        if extra:
-            import shlex
-            argv += shlex.split(extra)
         return argv + list(hosts)
 
     # ---------------------------------------------------------------------- run

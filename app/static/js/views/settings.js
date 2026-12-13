@@ -221,10 +221,10 @@ export async function settingsView(ctx) {
       <section class="card">
         <div class="card-head"><div><h2 class="card-title">Security &amp; tenancy</h2><p class="card-sub">Access model and data handling</p></div><span class="chip">Single tenant</span></div>
         <div class="card-body">
-          <div class="kv"><span class="k">Authentication</span><span class="v">None built-in — loopback only</span></div>
+          <div class="kv"><span class="k">Authentication</span><span class="v">Instance key · 8-hour session</span></div>
           <div class="kv"><span class="k">RBAC / SSO</span><span class="v">Roadmap (R11)</span></div>
           <div class="kv"><span class="k">Credentials</span><span class="v">Encrypted at rest · write-only API</span></div>
-          <div class="kv"><span class="k">Audit trail</span><span class="v">Append-only local log</span></div>
+          <div class="kv"><span class="k">Audit trail</span><span class="v">Local SQLite log</span></div>
           <p class="hint mt-12" style="line-height:1.65">Keep Assay bound to 127.0.0.1 or put it behind an authenticating reverse proxy/VPN. Tenant isolation and RBAC are not enforced in this build; see the requirements matrix.</p>
           <a class="btn btn-ghost btn-sm btn-block mt-12" href="#/api">${icon("shield")}Security model &amp; API</a>
         </div>

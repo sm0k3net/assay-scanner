@@ -160,6 +160,7 @@ class CredentialUpdate(BaseModel):
 
 
 class ScheduleCreate(BaseModel):
+    authorization: Authorization = Field(default_factory=Authorization)
     project_id: str
     name: str = Field(min_length=1, max_length=120)
     profile: Literal["quick", "standard", "deep", "custom"] = "standard"
@@ -171,6 +172,7 @@ class ScheduleCreate(BaseModel):
 
 
 class ScheduleUpdate(BaseModel):
+    authorization: Authorization | None = None
     name: str | None = Field(default=None, min_length=1, max_length=120)
     profile: Literal["quick", "standard", "deep", "custom"] | None = None
     target_ids: list[str] | None = None

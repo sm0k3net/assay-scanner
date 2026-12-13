@@ -51,6 +51,20 @@ def ingest_scan_assets(project_id: str, scan_id: str, shared: dict | None = None
             continue
         asset_id = asset["id"]
         touched[host] = {**record, "host": host, "id": asset_id}
+        software = (shared or {}).get("software_snapshots", {}).get(host)
+        if software and not db.query_one(
+                "SELECT id FROM inventory_history WHERE scan_id=? AND asset_id=?", (scan_id, asset_id)):
+            from .inventory import Snapshot, save
+            # The SSH adapter caps output and coalesces package architectures.
+            # Never use an absence here to infer a removal.
+            try:
+                snapshot = Snapshot(host=host, platform="linux", observed_at=now,
+                                    complete=False, **software)
+            except (TypeError, ValueError):
+                db.audit("inventory.rejected", f"Invalid software snapshot for {asset_id}",
+                         scan_id=scan_id, project_id=project_id)
+            else:
+                save(asset, snapshot, scan_id=scan_id)
         services = list(record.get("services") or [])
         services.extend(service_index.get(host) or [])
         seen: set[tuple[int, str]] = set()
@@ -113,6 +127,8 @@ def collect_asset_records(shared: dict | None, step_summaries: Any) -> list[dict
                 existing[key] = value
         accuracy = _int_value(clean.get("os_accuracy"))
         if accuracy > _int_value(existing.get("os_accuracy")):
+            for key in ("os_family", "os_name", "os_version"):
+                existing[key] = clean.get(key, "")
             existing["os_accuracy"] = accuracy
 
     if isinstance(shared, dict):
@@ -224,7 +240,8 @@ def _upsert_asset(project_id: str, scan_id: str, record: dict, host: str,
         if os_version and not existing.get("os_version"):
             updates["os_version"] = os_version
         if os_accuracy > int(existing.get("os_accuracy") or 0):
-            updates["os_accuracy"] = os_accuracy
+            updates.update(os_accuracy=os_accuracy, os_family=os_family,
+                           os_name=os_name, os_version=os_version)
         db.update("assets", existing["id"], updates)
         return {**existing, **updates}
 

@@ -6,18 +6,17 @@ analysis -> verification/exploitation -> reporting.
 from __future__ import annotations
 
 import hashlib
-import re
 import time
 import traceback
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from .. import config, db
 from . import delta, runtime
 from .evaluation import evaluate_finding
-from .scanning import (CONFIDENCES, cancel_event, confidence_counts,
+from .scanning import (CONFIDENCES, forbidden_option, cancel_event, confidence_counts,
                        discovered_paths_count, load_scan_targets, severity_counts)
-from .targets import build_urls, parse_target
+from .targets import parse_target, validated_addresses
 from .urlutils import dedupe_urls
 from .tools.base import ToolContext, ToolTarget, make_finding, normalize_severity
 from .tools.registry import get_tool
@@ -149,163 +148,35 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
     candidates = _canonical_web_urls(candidates)[:200]
     if not candidates:
         return []
-    urls: list[str] = []
-    discovered: list[dict] = []
-    endpoints: list[str] = []
-    try:
-        import httpx
-        headers = {"User-Agent": options.get("user_agent", "Assay/1.0")}
-        for raw_header in options.get("extra_headers") or []:
-            text = str(raw_header or "")
-            if ":" not in text:
-                continue
-            name, value = text.split(":", 1)
-            name = name.strip()
-            if name.lower() in {"authorization", "cookie", "x-api-key", "x-auth-token"}:
-                headers[name] = value.strip()[:2000]
-        with httpx.Client(verify=False, follow_redirects=True, timeout=6.0,
-                          headers=headers) as client:
-            for url in candidates:
-                if should_cancel and should_cancel():
-                    logger.write("web probe cancelled")
-                    break
-                try:
-                    resp = client.get(url)
-                    final = str(resp.url)
-                    urls.append(final)
-                    logger.write(f"web probe: {url} -> {resp.status_code} {final}")
-                    content_type = resp.headers.get("content-type", "").lower()
-                    if "html" in content_type and shared is not None:
-                        origin = urlsplit(final)
-                        body = resp.text[:256_000]
-                        raw_links = re.findall(
-                            r"(?:href|src|action)\s*=\s*[\"']([^\"'#]+)", body,
-                            flags=re.I)
-                        raw_links.extend(re.findall(
-                            r"(?:fetch|axios\.(?:get|post|put|delete)|XMLHttpRequest|url\s*:?)\s*"
-                            r"(?:\(|=|:)\s*[\"']([^\"']+)", body, flags=re.I))
-                        parameter_matches = re.findall(
-                            r"(?:<input[^>]+name\s*=\s*[\"']([^\"']+)|"
-                            r"[?&]([A-Za-z_][A-Za-z0-9_.-]*)=|"
-                            r"(?:params|query|searchParams)\.append\s*\(\s*[\"']"
-                            r"([A-Za-z_][A-Za-z0-9_.-]*)",
-                            body, flags=re.I)
-                        params = shared.setdefault("web_parameters", [])
-                        for match in parameter_matches:
-                            for value in match:
-                                if value and value not in params and len(params) < 300:
-                                    params.append(value[:120])
-                        for raw in raw_links:
-                            candidate = urljoin(final, raw.strip())
-                            parsed = urlsplit(candidate)
-                            if parsed.scheme not in {"http", "https"}:
-                                continue
-                            if parsed.hostname != origin.hostname or parsed.port != origin.port:
-                                continue
-                            canonical = candidate.split("#", 1)[0]
-                            if canonical not in endpoints and len(endpoints) < 200:
-                                endpoints.append(canonical)
-                                discovered.append({
-                                    "host": origin.hostname or "", "path": parsed.path or "/",
-                                    "url": canonical, "kind": "link-or-form",
-                                })
-                        # API documentation and GraphQL discovery is GET-only and
-                        # bounded. Never submit queries or mutate application state.
-                        if (origin.path or "/") in {"", "/"} and len(endpoints) < 200:
-                            common_api_paths = (
-                                "/openapi.json", "/swagger.json", "/api-docs",
-                                "/v3/api-docs", "/graphql",
-                            )
-                            for api_path in common_api_paths:
-                                api_url = urljoin(final, api_path)
-                                try:
-                                    api_resp = client.get(api_url)
-                                except Exception:
-                                    continue
-                                if api_resp.status_code >= 400:
-                                    continue
-                                api_record = {"url": api_url, "status": api_resp.status_code,
-                                              "kind": "api-candidate", "paths": []}
-                                try:
-                                    document = api_resp.json()
-                                except (ValueError, TypeError):
-                                    document = None
-                                if isinstance(document, dict) and isinstance(document.get("paths"), dict):
-                                    for path in list(document["paths"])[:300]:
-                                        if not str(path).startswith("/"):
-                                            continue
-                                        endpoint = urljoin(api_url, str(path))
-                                        if endpoint not in endpoints and len(endpoints) < 400:
-                                            endpoints.append(endpoint)
-                                        api_record["paths"].append(str(path)[:500])
-                                if api_url not in endpoints and len(endpoints) < 400:
-                                    endpoints.append(api_url)
-                                shared.setdefault("api_specs", []).append(api_record)
-                except Exception as exc:
-                    logger.write(f"web probe: {url} unreachable ({type(exc).__name__})")
-    except ImportError:  # pragma: no cover
-        logger.write("httpx not installed; skipping active web probe")
-        urls = candidates[:50]
-    except Exception as exc:  # pragma: no cover
-        logger.write(f"web probe failed: {exc}")
-    if not urls:
-        for target in targets:
-            if target.kind == "domain":
-                urls.extend([f"https://{target.host}/", f"http://{target.host}/"])
-    if shared is not None:
-        shared_urls = shared.setdefault("urls", [])
-        if isinstance(shared_urls, list):
-            for endpoint in endpoints:
-                if endpoint not in shared_urls:
-                    shared_urls.append(endpoint)
-        shared["web_endpoints"] = discovered[:200]
-        shared.setdefault("api_endpoints", [])
-        for endpoint in endpoints:
-            if any(token in endpoint.lower() for token in ("openapi", "swagger", "api-docs",
-                                                            "graphql", "/api/")):
-                if endpoint not in shared["api_endpoints"]:
-                    shared["api_endpoints"].append(endpoint)
-    return _canonical_web_urls(urls + endpoints)
+    # Do not trust redirects, cookies, credentials or response-derived targets.
+    import httpx
+    urls = []
+    for url in candidates:
+        if should_cancel and should_cancel():
+            break
+        parsed = parse_target(url)
+        if not parsed.valid or not parsed.url:
+            continue
+        try:
+            address = validated_addresses(parsed.host)[0]
+            pinned = httpx.URL(parsed.url).copy_with(host=address)
+            with httpx.Client(trust_env=False, timeout=6, follow_redirects=False) as client:
+                with client.stream("GET", pinned, headers={"Host": urlsplit(parsed.url).netloc},
+                                   extensions={"sni_hostname": parsed.host}) as response:
+                    logger.write(f"web probe: {parsed.host} HTTP {response.status_code}")
+                    if not 300 <= response.status_code < 400:
+                        urls.append(parsed.url)
+        except (ValueError, httpx.HTTPError, httpx.InvalidURL) as exc:
+            logger.write(f"web probe: {parsed.host} rejected or unavailable ({type(exc).__name__})")
+    return _canonical_web_urls(urls)
 
 
 def _propagate_discoveries(targets: list[ToolTarget], shared: dict,
                            max_hosts: int, logger: StepLogger) -> list[ToolTarget]:
-    """Extend the immutable stage snapshot with validated discovery results.
-
-    Passive tools are not trusted merely because they produced output. A
-    subdomain must belong to an in-scope DNS suffix and every resolved address
-    is parsed through the same blocked-address policy as user supplied targets.
-    """
-    existing = {t.host.lower() for t in targets}
-    roots = {t.host.lower().rstrip(".") for t in targets if t.kind == "domain"}
-    added: list[ToolTarget] = []
-    for value in shared.get("subdomains") or []:
-        host = str(value or "").strip().lower().rstrip(".")
-        if not host or host in existing or not any(host == root or host.endswith("." + root)
-                                                  for root in roots):
-            continue
-        parsed = parse_target(host, max_hosts=1)
-        if parsed.valid:
-            added.append(ToolTarget(host=host, kind="domain"))
-            existing.add(host)
-    for item in shared.get("resolved_hosts") or []:
-        if not isinstance(item, dict):
-            continue
-        alias = str(item.get("host") or "").strip().lower().rstrip(".")
-        if roots and alias and not any(alias == root or alias.endswith("." + root) for root in roots):
-            continue
-        addresses = []
-        for key in ("a", "aaaa"):
-            values = item.get(key) or []
-            addresses.extend(values if isinstance(values, list) else [values])
-        for address in addresses:
-            parsed = parse_target(str(address), max_hosts=1)
-            if parsed.valid and parsed.host not in existing:
-                added.append(ToolTarget(host=parsed.host, kind="ip", label=alias))
-                existing.add(parsed.host)
-    if added:
-        logger.write(f"validated discovery propagation: {len(added)} new asset(s)")
-    return (targets + added)[:max_hosts]
+    """DNS evidence cannot authorize new names or shared infrastructure."""
+    if shared.get("subdomains") or shared.get("resolved_hosts"):
+        logger.write("DNS observations retained for review only")
+    return targets
 
 
 def _nmap_port_seed(shared: dict) -> str:
@@ -347,7 +218,7 @@ def _prepare_steps(scan_id: str, tools: list[str]) -> list[dict]:
 
 def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
                       existing: set[str], logger: StepLogger,
-                      history: dict | None = None) -> int:
+                      history: dict | None = None, *, errors: list | None = None) -> int:
     """Persist normalized findings, carrying v3 lifecycle/risk columns.
 
     ``history`` maps fingerprint -> {first_seen, scan_count} from the previous
@@ -372,28 +243,12 @@ def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
                 finding = enrich_finding(finding)
             finding["severity"] = normalize_severity(finding.get("severity"))
             tool_name = str(finding.get("tool") or "").lower()
-            if not finding.get("validation_status") or (
-                    finding.get("validation_status") == "observed" and tool_name in {
-                        "ffuf", "sqlmap", "ssh_inventory", "nmap", "nmap_vuln", "nuclei",
-                        "searchsploit", "zap", "nikto"}):
-                finding["validation_status"] = (
-                    "validated" if tool_name in {"ffuf", "sqlmap", "ssh_inventory"}
-                    else "correlated" if tool_name in {"nmap", "nmap_vuln", "nuclei",
-                                                       "searchsploit", "zap", "nikto"}
-                    else "observed"
-                )
-                finding["validation_method"] = {
-                    "ffuf": "HTTP response body and baseline comparison",
-                    "sqlmap": "sqlmap confirmation output",
-                    "ssh_inventory": "authenticated read-only package inventory",
-                    "nmap": "Nmap version/NSE observation",
-                    "nmap_vuln": "Nmap NSE vulnerability correlation",
-                    "nuclei": "Nuclei matcher and extracted evidence",
-                    "zap": "OWASP ZAP alert evidence",
-                    "nikto": "Nikto response observation",
-                    "searchsploit": "ExploitDB correlation only",
-                }.get(tool_name, "")
+            if finding.get("validation_status") in (None, "", "observed") and (
+                    finding.get("cve") or finding.get("eol") or tool_name == "searchsploit"):
+                finding["validation_status"] = "correlated"
             evaluated = evaluate_finding(finding)
+            finding["confidence"] = evaluated["confidence"]
+            finding["validation_status"] = evaluated["validation_status"]
             # Preserve an upstream intel score; otherwise persist the
             # explainable evidence-based evaluation score.
             if finding.get("risk_score") in (None, ""):
@@ -401,7 +256,6 @@ def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
             fingerprint = _fingerprint(finding)
             if fingerprint in existing:
                 continue
-            existing.add(fingerprint)
             host = (finding.get("host") or finding.get("target") or "")[:300]
             previous = history.get(fingerprint) or {}
             if previous:
@@ -445,9 +299,12 @@ def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
                 "scan_count": scan_count, "is_new": is_new,
             }
             db.insert("findings", row)
+            existing.add(fingerprint)
             inserted += 1
         except Exception as exc:  # pragma: no cover - defensive
-            logger.write(f"failed to persist finding: {exc}")
+            if errors is not None:
+                errors.append(type(exc).__name__)
+            logger.write(f"failed to persist finding: {type(exc).__name__}")
     return inserted
 
 
@@ -622,6 +479,10 @@ def execute_scan(scan_id: str) -> None:
         return
     tools = db.loads(scan.get("enabled_tools"), [])
     options = db.loads(scan.get("options"), {})
+    # Legacy queued jobs must not reintroduce operator-controlled paths or secrets.
+    for key in list(options):
+        if forbidden_option(key):
+            options.pop(key)
     workroot = config.SCANS_DIR / scan_id
     workroot.mkdir(parents=True, exist_ok=True)
     existing = _existing_fingerprints(scan_id)
@@ -657,13 +518,12 @@ def execute_scan(scan_id: str) -> None:
     # stays in `options["_credential"]` (never persisted, logged or returned).
     credential_id = str(options.get("credential_id") or "").strip()
     credential_error = ""
-    if credential_id:
+    if credential_id and "ssh_inventory" in tools:
         try:
-            from .credentials import get_scan_credential, mark_used
+            from .credentials import get_scan_credential
 
             options["_credential"] = get_scan_credential(scan["project_id"], credential_id)
             options["credential_id"] = credential_id
-            mark_used(credential_id, project_id=scan["project_id"], scan_id=scan_id)
             db.audit("scan.credential_bound", f"credential_id={credential_id}",
                      scan_id=scan_id, project_id=scan["project_id"])
         except Exception as exc:  # CredentialError or storage failure
@@ -680,6 +540,35 @@ def execute_scan(scan_id: str) -> None:
     credential_skips = 0
     cancelled = False
     integration_result: dict = {}
+
+    abort_reason = report_error = ""
+
+    def assessment_status():
+        if cancelled or cancel.is_set():
+            status = "cancelled"
+            error = "scan cancelled by operator"
+        elif abort_reason:
+            return "failed", abort_reason
+        elif tools_run == 0 and tools_failed == 0 and credential_skips:
+            # Credentialed tool skipped on purpose: the scan itself is not a
+            # failure, but it produced no authenticated coverage.
+            status = "partial"
+            error = "credentialed tool skipped: credential unavailable"
+        elif tools_run == 0 and tools_failed == 0:
+            status = "failed"
+            error = "no tools could run; check tool availability"
+        elif tools_run == 0 and tools_failed:
+            status = "failed"
+            error = "all attempted tools failed"
+        elif tools_failed > 0 or tools_partial > 0 or tools_skipped > 0:
+            status = "partial"
+            error = f"{tools_failed} tool run(s) failed; {tools_partial} partial; {tools_skipped} skipped"
+        else:
+            status = "completed"
+            error = ""
+            if integration_result.get("errors"):
+                return "partial", "inventory or enrichment incomplete"
+        return status, error
 
     def finish_step(step: dict, status: str, *, summary: dict | None = None,
                     error: str = "", findings: int = 0, command: str = "",
@@ -711,6 +600,12 @@ def execute_scan(scan_id: str) -> None:
             finish_step(scope_step, "failed", error="no valid targets after expansion",
                         log=scope_log)
             raise RuntimeError("no valid targets after expansion")
+        try:
+            for host in {target.host for target in targets}:
+                validated_addresses(host)
+        except ValueError as exc:
+            finish_step(scope_step, "failed", error=str(exc), log=scope_log)
+            raise
         shared["urls"] = _probe_web_urls(targets, options, scope_log, cancel.is_set, shared)
         if shared["urls"]:
             scope_log.write(f"live web endpoints: {len(shared['urls'])}")
@@ -767,13 +662,19 @@ def execute_scan(scan_id: str) -> None:
                                                  "output_file": str(tool_log.path)})
             tool_log.write(f"tool={tool.name} backend={detail} targets={len(targets)}")
             merged_options = {**tool.default_options, **options}
+            if step["tool"] != "ssh_inventory":
+                merged_options.pop("_credential", None)
+            if step["tool"] != "hydra":
+                merged_options.pop("hydra_passwords", None)
+                merged_options.pop("hydra_users", None)
             if step["tool"] in {"nmap", "nmap_vuln"}:
                 discovered_ports = _nmap_port_seed(shared)
                 if discovered_ports:
                     configured = str(merged_options.get("nmap_ports") or
                                      merged_options.get("ports") or "")
-                    merged_options["nmap_ports"] = ",".join(
-                        part for part in (configured, discovered_ports) if part)
+                    merged_options["nmap_ports"] = ",".join(dict.fromkeys(
+                        part.strip() for part in (configured + "," + discovered_ports).split(",")
+                        if part.strip()))
             profile_cap = PROFILE_TOOL_TIMEOUT.get(scan.get("profile") or "custom", 900)
             try:
                 merged_options["tool_timeout"] = min(
@@ -793,9 +694,13 @@ def execute_scan(scan_id: str) -> None:
             tool_started = time.monotonic()
             try:
                 outcome = tool.run(ctx)
+                if step["tool"] == "ssh_inventory" and credential_id and outcome.summary.get("authenticated") is True:
+                    from .credentials import mark_used
+                    mark_used(credential_id, project_id=scan["project_id"], scan_id=scan_id)
                 duration = round(time.monotonic() - tool_started, 2)
+                persistence_errors = []
                 inserted = _persist_findings(scan_id, scan["project_id"], outcome.findings,
-                                             existing, tool_log, history)
+                                             existing, tool_log, history, errors=persistence_errors)
                 summary = {**(outcome.summary or {}), "findings": inserted,
                            "findings_raw": len(outcome.findings or []), "duration_s": duration,
                            "backend": detail, "targets": len(targets)}
@@ -804,6 +709,10 @@ def execute_scan(scan_id: str) -> None:
                 outcome_status = outcome.status or ("completed" if outcome.ok else "failed")
                 if outcome_status not in {"completed", "partial", "failed", "skipped", "cancelled"}:
                     outcome_status = "failed"
+                if persistence_errors:
+                    summary["persistence_failures"] = len(persistence_errors)
+                    if outcome_status == "completed":
+                        outcome_status = "partial"
                 if outcome_status == "cancelled":
                     cancelled = True
                 if outcome_status in {"completed", "partial"}:
@@ -862,24 +771,27 @@ def execute_scan(scan_id: str) -> None:
         produced: list[str] = []
         try:
             from .reports import generate_report
+            state, reason = assessment_status()
+            assessment = dict(status=state, error=reason, progress=100, finished_at=db.now())
             for fmt in ("html", "csv"):
                 try:
-                    record = generate_report(scan_id, fmt)
+                    record = generate_report(scan_id, fmt, assessment=assessment)
                     produced.append(record.get("format", fmt))
                     report_log.write(f"generated {fmt}: {record.get('path')}")
                 except Exception as exc:
                     report_log.write(f"{fmt} report failed: {exc}")
-                    report_error = f"{fmt}: {exc}"
+                    report_error += f"{fmt}: {exc} "
         except Exception as exc:  # pragma: no cover
             report_error = f"report engine unavailable: {exc}"
             report_log.write(report_error)
         report_summary = {"formats": produced, "count": len(produced)}
-        finish_step(report_step, "completed" if produced else "failed",
-                    summary=report_summary, error=report_error if not produced else "",
+        finish_step(report_step, "completed" if len(produced) == 2 else "partial" if produced else "failed",
+                    summary=report_summary, error=report_error,
                     log=report_log)
 
     except Exception as exc:
-        db.update("scans", scan_id, {"error": str(exc)[:2000]})
+        abort_reason = str(exc)[:2000] or type(exc).__name__
+        db.update("scans", scan_id, {"error": abort_reason})
         for step in steps:
             if step.get("status") in {"pending", "running"}:
                 try:
@@ -893,23 +805,9 @@ def execute_scan(scan_id: str) -> None:
         counts = severity_counts([scan_id]).get(scan_id) or {s: 0 for s in config.SEVERITIES}
         total_findings = sum(counts.values())
         duration = round(time.monotonic() - started, 1)
-        if cancelled or cancel.is_set():
-            status = "cancelled"
-            error = "scan cancelled by operator"
-        elif tools_run == 0 and tools_failed == 0 and credential_skips:
-            # Credentialed tool skipped on purpose: the scan itself is not a
-            # failure, but it produced no authenticated coverage.
-            status = "partial"
-            error = "credentialed tool skipped: credential unavailable"
-        elif tools_run == 0 and tools_failed == 0:
-            status = "failed"
-            error = "no tools could run; check tool availability"
-        elif tools_failed > 0 or tools_partial > 0:
-            status = "partial"
-            error = f"{tools_failed} tool run(s) failed; {tools_partial} partial"
-        else:
-            status = "completed"
-            error = ""
+        status, error = assessment_status()
+        if report_error and status == "completed":
+            status, error = "partial", "report generation incomplete"
         confidence = (confidence_counts([scan_id]).get(scan_id)
                       or {conf: 0 for conf in CONFIDENCES})
         false_positive_row = db.query_one(
@@ -933,19 +831,20 @@ def execute_scan(scan_id: str) -> None:
             "SUM(status = 'verified_fixed') AS verified_fixed, "
             "COUNT(DISTINCT CASE WHEN asset_id != '' THEN asset_id END) AS asset_count "
             "FROM findings WHERE scan_id = ?", (scan_id,)) or {}
-        authenticated = False
-        for row in db.query("SELECT summary FROM scan_steps WHERE scan_id = ? AND tool = 'ssh_inventory'",
-                            (scan_id,)):
-            if (db.loads(row.get("summary"), {}) or {}).get("authenticated"):
-                authenticated = True
-                break
+        sessions = db.query("SELECT summary FROM scan_steps WHERE scan_id = ? AND tool = 'ssh_inventory' "
+                            "AND status IN ('completed','partial')", (scan_id,))
+        hosts = set()
+        for row in sessions:
+            session = db.loads(row.get("summary"), {}) or {}
+            if session.get("authenticated") is True and session.get("host"):
+                hosts.add(str(session["host"]).lower())
         stats = {
             "findings": total_findings, "by_severity": counts,
             "kev": int(flag_row.get("kev") or 0), "eol": int(flag_row.get("eol") or 0),
             "patchable": int(flag_row.get("patchable") or 0),
             "verified_fixed": int(flag_row.get("verified_fixed") or 0),
-            "authenticated": authenticated,
-            "authenticated_hosts": 1 if authenticated else 0,
+            "authenticated": bool(hosts),
+            "authenticated_hosts": len(hosts),
             "confidence": confidence,
             "false_positive": int((false_positive_row or {}).get("c") or 0),
             "asset_count": int(flag_row.get("asset_count") or len(asset_hosts)),

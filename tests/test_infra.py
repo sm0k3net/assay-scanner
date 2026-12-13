@@ -483,10 +483,14 @@ class FakeSSHClient:
         self.closed = False
         FakeSSHClient.instance = self
 
+    def load_system_host_keys(self):
+        self.loaded = True
+
     def set_missing_host_key_policy(self, policy) -> None:
         self.policy = policy
 
     def connect(self, **kwargs) -> None:
+        assert self.loaded and self.policy == "reject"
         self.connect_kwargs = kwargs
 
     def exec_command(self, command: str, timeout: int | None = None):
@@ -501,7 +505,7 @@ def fake_paramiko(outputs: dict[str, str]):
     def factory():
         FakeSSHClient.outputs = outputs
         return types.SimpleNamespace(
-            SSHClient=FakeSSHClient, AutoAddPolicy=lambda: None, __version__="test")
+            SSHClient=FakeSSHClient, RejectPolicy=lambda: "reject", __version__="test")
 
     return factory
 

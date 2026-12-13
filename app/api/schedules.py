@@ -56,8 +56,7 @@ def run_schedule(schedule_id: str):
         return scheduler.run_now(schedule_id)
     except ValueError as exc:
         message = str(exc)
-        status = 404 if "not found" in message else (
-            400 if "already queued" in message else 404)
+        status = 404 if "not found" in message else 400
         raise _error(exc, status) from exc
 
 

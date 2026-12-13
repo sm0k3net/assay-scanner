@@ -250,7 +250,7 @@ def delete_target(target_id: str):
     if not row:
         raise HTTPException(404, "target not found")
     db.execute("DELETE FROM targets WHERE id = ?", (target_id,))
-    db.execute("DELETE FROM scan_targets WHERE target_id = ?", (target_id,))
+    # Preserve immutable scope evidence for past and queued assessments.
     db.update("projects", row["project_id"], {"updated_at": db.now()})
     db.audit("target.deleted", row["value"], project_id=row["project_id"])
     return {"ok": True}

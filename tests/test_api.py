@@ -7,7 +7,7 @@ from app.main import app
 
 
 def _client():
-    return TestClient(app)
+    return TestClient(app, headers={"X-API-Key": "test-only-key"})
 
 
 def test_health_and_meta():

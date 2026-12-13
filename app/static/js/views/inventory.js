@@ -1,0 +1,95 @@
+import { request } from "../api.js";
+import { esc } from "../ui.js";
+
+export function monitorInventory(el, project, signal) {
+  const refresh = async () => {
+    try {
+      const {counts, items} = await request("/projects/" + encodeURIComponent(project) + "/inventory", {signal});
+      if (signal.aborted) return;
+      const alert = items.filter(i => i.state !== "recent");
+      el.innerHTML = `<details class="card mb-16" style="padding:14px" ${el.querySelector("details")?.open ? "open" : ""}>
+        <summary>Project software inventory · ${counts.recent} recent · ${counts.stale} stale · ${counts.missing} missing</summary>
+        <p class="muted">Refreshes every minute. Records seven days or older are stale. Partial lists count as observations.</p>
+        ${alert.map(i => `<div><a href="#/assets/${encodeURIComponent(i.id)}">${esc(i.host)}</a> · ${i.age_days == null ? "No package observation" : i.age_days+" days old"}</div>`).join("")}
+      </details>`;
+    } catch { if (!signal.aborted) el.textContent = "Inventory freshness unavailable"; }
+  };
+  el.replaceChildren();
+  if (!project || signal.aborted) return;
+  refresh();
+  const timer = setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+  signal.addEventListener("abort", () => clearInterval(timer), {once:true});
+}
+
+export function mountInventory(el, asset, signal) {
+  const path = "/assets/" + encodeURIComponent(asset.id) + "/inventory";
+  const size = 25;
+  let offset = 0, sequence = 0;
+  el.innerHTML = `<div class="card mb-16" style="padding:18px">
+    <div class="row wrap" style="gap:10px"><strong>Software &amp; configuration</strong>
+    <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option></select>
+    <label class="btn btn-ghost btn-sm">Import JSON<input class="sr-only" type="file" accept=".json,application/json"></label>
+    <a hidden class="btn btn-subtle btn-sm" download>Download review</a></div>
+    <p role="alert"></p><div aria-live="polite"></div>
+    <form class="row wrap" style="gap:8px;margin:12px 0">
+      <input class="input" type="search" aria-label="Search packages" placeholder="Package, version or advisory" maxlength="200">
+      <select class="select" aria-label="Software filter"><option value="all">All packages</option><option value="updates">Updates</option><option value="advisories">Advisories</option><option value="expired">Past support</option><option value="changes">Changes</option></select>
+      <button class="btn btn-subtle btn-sm">Search</button>
+    </form><div data-list></div></div>`;
+  const find = selector => el.querySelector(selector);
+  const source = find("select"), view = find("form select"), search = find("[type=search]");
+  const info = find("[aria-live]"), list = find("[data-list]"), error = find("[role=alert]");
+  async function load(start=0) {
+    const token = ++sequence;
+    offset = start;
+    error.textContent = "";
+    info.textContent = "Loading inventory…";
+    list.replaceChildren();
+    find("a").hidden = true;
+    try {
+      const params = new URLSearchParams({source:source.value, view:view.value, q:search.value, offset, limit:size});
+      const {snapshot:s, items, total} = await request(path+"?"+params, {signal});
+      if (signal.aborted || token !== sequence) return;
+      find("form").style.display = s ? "" : "none";
+      if (!s) {
+        info.textContent = source.value === "ssh" ? "No SSH package observations for this asset." :
+          "Import a normalized Linux or Windows management export for " + asset.host + ". Exclude credentials and secrets.";
+        return;
+      }
+      find("a").hidden = false;
+      find("a").href = "/api"+path+"/report?source="+source.value;
+      const b = s.baseline, t = s.totals;
+      info.innerHTML = `<p>${esc(s.product)} ${esc(s.release)} · ${s.age_days} days old · ${s.complete ? "Complete" : "Partial"} · ${s.count} packages · OS support ${esc(s.os_support.state)} ${esc(s.os_support.end || "")}</p>
+        <p class="muted">${t.updates} updates · ${t.advisory_matches} with advisories · ${t.past_support} past support · ${t.unknown_support} support dates unknown</p>
+        ${b ? `<details><summary>${esc(b.benchmark)} ${esc(b.revision)} / ${esc(b.profile)} · ${b.passed} passed · ${b.failed} failed · ${b.unknown} unknown · ${b.excluded} excluded</summary>
+        ${b.checks.map(c => `<p><b>${esc(c.result)} · ${esc(c.rule)} ${esc(c.title)}</b><br>Expected ${esc(String(c.expected ?? "—"))} · Observed ${esc(String(c.actual ?? "—"))} · ${esc(c.evidence || "Missing evidence")}</p>`).join("")}</details>` : ""}`;
+      if (view.value === "changes" && !s.previous) {
+        list.textContent = "Changes require two consecutive complete lists from this source and platform.";
+        return;
+      }
+      list.innerHTML = `<div class="table-wrap"><table class="data"><thead><tr><th>Software</th><th>Version</th><th>Update</th><th>Advisories</th><th>Support end</th><th>Change</th></tr></thead><tbody>
+        ${items.map(p=>`<tr><td>${esc(p.name)}<div class="cell-sub">${esc(p.architecture)}</div></td><td>${esc(p.version)}</td><td>${esc(p.update_version || "—")}</td><td>${esc(p.advisories.join(", ") || "—")}</td><td>${esc(p.support_end || "Unknown")}</td><td>${esc(p.change)} ${p.change==="changed" ? "from "+esc(p.previous_version) : ""}</td></tr>`).join("")}
+        </tbody></table></div><div class="row wrap" style="gap:12px;margin-top:10px">
+        <button class="btn btn-ghost btn-sm" ${offset ? "" : "disabled"}>Previous</button>
+        ${total ? (offset+1)+"–"+(offset+items.length)+" of "+total : "No matching packages"}
+        <button class="btn btn-ghost btn-sm" ${offset+size >= total ? "disabled" : ""}>Next</button></div>`;
+      list.querySelector("button").onclick = () => load(offset-size);
+      list.querySelector("button:last-child").onclick = () => load(offset+size);
+    } catch (e) { if (!signal.aborted && token === sequence) info.textContent = e.message; }
+  }
+  source.onchange = () => { view.value="all"; search.value=""; load(); };
+  view.onchange = () => load();
+  find("form").onsubmit = e => { e.preventDefault(); load(); };
+  find("[type=file]").onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = "";
+    try {
+      if (file.size > 4*1024*1024) throw new Error("Choose a JSON file up to 4 MiB.");
+      await request(path, {method:"POST", body:JSON.parse(await file.text()), signal});
+      source.value = "management";
+      source.onchange();
+    } catch (err) { error.textContent = err.message; }
+  };
+  load();
+}

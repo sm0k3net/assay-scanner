@@ -1999,3 +1999,4 @@ h3.block-title:first-of-type { margin-top: 5mm; }
 @media print {
   .cover { break-after: page; }
 }
+.review-strip {border-left:3pt solid #0e8879;background:#edf7f6;color:#174252;padding:8pt;margin:8pt 0;font-size:9pt;break-inside:avoid}

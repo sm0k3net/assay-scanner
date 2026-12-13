@@ -25,6 +25,7 @@ credentialed coverage (metadata only — secrets are never read) and explicit
 from __future__ import annotations
 
 import csv
+from .csvsafe import safe_row
 import io
 import json
 import re
@@ -211,7 +212,7 @@ PATCH_NAME_RE = re.compile(
     r"(?P<product>[A-Za-z0-9][\w .+/()-]*?)\s+"
     r"(?P<version>\d[\w.~+:-]*)\b", re.I)
 
-SENSITIVE_OPTION_RE = re.compile(r"secret|password|passwd|passphrase|token|api[_-]?key|private", re.I)
+SENSITIVE_OPTION_RE = re.compile(r"secret|password|passwd|passphrase|token|api[_-]?key|private|headers|_args", re.I)
 
 # --------------------------------------------------------------------------- jinja env
 
@@ -543,15 +544,13 @@ def _load_scan(scan_id: str) -> dict:
     return scan
 
 
-def _load_context(scan_id: str, report_id: str, generated_at: str) -> dict:
+def _load_context(scan_id: str, report_id: str, generated_at: str, assessment=None) -> dict:
     scan = _load_scan(scan_id)
+    scan.update(assessment or {})
     project_id = scan.get("project_id") or ""
     project = db.query_one("SELECT * FROM projects WHERE id = ?", (project_id,)) or {}
-    targets = db.query(
-        "SELECT t.* FROM targets t JOIN scan_targets st ON st.target_id = t.id "
-        "WHERE st.scan_id = ? ORDER BY t.kind ASC, t.value ASC",
-        (scan_id,),
-    )
+    from .scanning import load_scan_targets
+    targets = load_scan_targets(scan_id)
     steps = db.query(
         "SELECT * FROM scan_steps WHERE scan_id = ? "
         "ORDER BY COALESCE(ord, 0) ASC, COALESCE(started_at, '') ASC, id ASC",
@@ -590,16 +589,6 @@ def _load_context(scan_id: str, report_id: str, generated_at: str) -> dict:
         (project_id,),
     )
 
-    # Tolerate scans whose target links were never written (e.g. imported data).
-    if not targets and findings:
-        seen: dict[str, dict] = {}
-        for f in findings:
-            value = (f.get("target") or f.get("host") or "").strip()
-            if value and value not in seen:
-                seen[value] = {"id": "", "kind": "host", "value": value,
-                               "label": "", "tags": "[]"}
-        targets = list(seen.values())
-
     return _build_view(scan, project, targets, steps, findings, scan_id,
                        report_id, generated_at, assets=assets, services=services,
                        credentials=credentials, schedules=schedules)
@@ -630,7 +619,10 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
     patchable_count = 0
     risk_values: list[float] = []
     findings_view: list[dict] = []
+    from .evaluation import evaluate_finding
     for idx, f in enumerate(findings, 1):
+        evaluated = evaluate_finding(f)
+        f = dict(f, confidence=evaluated["confidence"], validation_status=evaluated["validation_status"])
         sev = _norm_severity(f.get("severity"))
         conf = _norm_confidence(f.get("confidence"))
         false_positive = _is_false_positive(f.get("status"))
@@ -765,12 +757,12 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
     observations = [f for f in active_findings if f["confidence"] == "informational"]
     validation_order = ("validated", "correlated", "observed", "not_applicable")
     validation_counts = {key: 0 for key in validation_order}
-    for item in findings_view:
+    for item in active_findings:
         status_value = item["validation_status"]
         validation_counts[status_value] = validation_counts.get(status_value, 0) + 1
     validation_total = sum(validation_counts.values())
     validation_evaluation = {
-        "version": "evidence-v1",
+        "version": "evidence-v2",
         "counts": validation_counts,
         "total": validation_total,
         "validated_pct": (validation_counts["validated"] / validation_total * 100.0
@@ -942,7 +934,7 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
         if phase_steps:
             if failed:
                 state = "attention"
-                state_label = f"{len(phase_steps) - failed}/{len(phase_steps)} completed"
+                state_label = f"{completed}/{len(phase_steps)} completed"
             elif completed == len(phase_steps):
                 state = "ok"
                 state_label = f"{completed}/{len(phase_steps)} completed"
@@ -996,7 +988,10 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
                           if s["status"] in ("completed", "success", "done"))
     failed_steps = sum(1 for s in steps_view if s["status"] in ("failed", "error"))
     timed_out_steps = [s for s in steps_view if s["timed_out"] or s["failures"]]
-    partial_scan = (scan.get("status") in ("partial", "failed", "cancelled", "canceled")
+    runs = [s for s in steps_view if s["tool"] and s["tool"].lower() not in INTERNAL_TOOLS]
+    gaps = [s for s in runs if s["status"] not in {"completed", "success", "done"}
+            or s["timed_out"] or s["failures"]]
+    partial_scan = (bool(gaps) or scan.get("status") in ("partial", "failed", "cancelled", "canceled")
                     or bool(failed_steps) or bool(timed_out_steps))
 
     # ----- scope
@@ -1034,9 +1029,9 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
     credential_id = str(options.get("credential_id") or "")
     for cred in credentials:
         target = _clean_text(cred.get("target") or "", 300)
-        used = bool(credential_id and cred.get("id") == credential_id)
-        if not used and target and _norm_host(target) in scan_hosts:
-            used = True
+        if not credential_id or cred.get("id") != credential_id:
+            continue
+        used = False
         credential_rows.append({
             "id": cred.get("id") or "",
             "name": _clean_text(cred.get("name") or "SSH credential", 160),
@@ -1050,6 +1045,8 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
             "used": used,
         })
     authenticated_hosts = _authenticated_hosts(steps_view, credential_rows)
+    for cred in credential_rows:
+        cred["used"] = any(_host_matches(cred["target"], h["host"]) for h in authenticated_hosts)
     for host in authenticated_hosts:
         if not host.get("credential"):
             host["credential"] = next(
@@ -1106,7 +1103,7 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
     coverage_rows = [s for s in steps_view if s["tool"]]
     credential_coverage = {
         "configured": bool(credential_rows),
-        "used": credentialed,
+        "used": any(c["used"] for c in credential_rows),
         "authenticated": bool(authenticated_hosts),
         "credential_count": len(credential_rows),
         "authenticated_count": len(authenticated_hosts),
@@ -1223,6 +1220,8 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
         "eol_total": eol_total,
         "credential_rows": credential_rows,
         "credentialed": credentialed,
+        "assurance": {"total": len(runs), "complete": len(runs)-len(gaps), "gaps": gaps,
+                      "validated": validation_counts["validated"], "active": validation_total},
         "credential_coverage": credential_coverage,
         "schedules": schedules_view,
         "schedule_count": len(schedules_view),
@@ -1430,6 +1429,8 @@ def _asset_inventory(assets: list[dict], services: list[dict], scan_hosts: set[s
         hostname = _clean_text(asset.get("hostname") or "", 200)
         asset_hosts = {h for h in (_norm_host(host), _norm_host(ip), _norm_host(hostname)) if h}
         in_scope = bool(asset_hosts & scan_hosts) or (asset.get("id") in asset_stats)
+        if not in_scope:
+            continue
         represented_hosts.update(asset_hosts)
         svc = _service_rows_for(asset_hosts, asset.get("id") or "", services, telemetry)
         stats = _stats_for(host, ip, hostname, asset.get("id") or "")
@@ -1705,7 +1706,7 @@ def _authenticated_hosts(steps_view: list[dict], credential_rows: list[dict]) ->
     for step in steps_view:
         summary = step.get("summary_data") or {}
         flag = summary.get("authenticated")
-        if not (_as_bool(flag) or flag is True):
+        if step.get("tool") != "ssh_inventory" or step.get("status") not in {"completed", "partial"} or flag is not True:
             continue
         candidates: list[str] = []
         for key in ("host", "target", "hostname"):
@@ -1715,8 +1716,6 @@ def _authenticated_hosts(steps_view: list[dict], credential_rows: list[dict]) ->
             value = summary.get(key)
             if isinstance(value, list):
                 candidates.extend(str(v) for v in value if v)
-        if not candidates:
-            candidates = [c["target"] for c in credential_rows if c.get("used")]
         for host in candidates:
             key = _norm_host(host)
             if not key or key in seen:
@@ -2122,7 +2121,7 @@ def _write_csv(context: dict, path: Path) -> None:
             cvss = "" if f.get("cvss") in (None, "") else f"{float(f['cvss']):.1f}"
         except (TypeError, ValueError):
             cvss = ""
-        writer.writerow([
+        writer.writerow(safe_row([
             f["id"], f["severity"], f["confidence"], cvss, f["cve"].replace("—", ""),
             f["cwe"].replace("—", ""), f["owasp"].replace("—", ""), f["tool"],
             f["phase"], f["name"], f["host"],
@@ -2142,21 +2141,19 @@ def _write_csv(context: dict, path: Path) -> None:
             _iso(f["first_seen_raw"]),
             _iso(f["last_seen_raw"]),
             f["scan_count"],
-        ])
+        ]))
     # utf-8-sig writes the BOM Excel needs; newline="" keeps our CRLF intact.
     path.write_text(buffer.getvalue(), encoding="utf-8-sig", newline="")
 
 
 def _pdf_page_count(path: Path) -> int:
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
     try:
-        data = path.read_bytes()
-    except OSError:
+        return len(PdfReader(path).pages)
+    except (OSError, PdfReadError, ValueError):
         return 0
-    count = len(re.findall(rb"/Type\s*/Page\b", data))
-    if count:
-        return count
-    match = re.search(rb"/Count\s+(\d+)", data)
-    return int(match.group(1)) if match else 0
 
 
 def _verify_pdf(path: Path, min_pages: int = 1) -> tuple[bool, str]:
@@ -2253,7 +2250,7 @@ def _write_pdf(context: dict, path: Path) -> None:
 # --------------------------------------------------------------------------- public API
 
 
-def generate_report(scan_id: str, fmt: str) -> dict:
+def generate_report(scan_id: str, fmt: str, *, assessment=None) -> dict:
     """Render a report for ``scan_id`` and persist its metadata.
 
     Returns ``{id, scan_id, format, path, size, created_at, url}``.
@@ -2265,7 +2262,7 @@ def generate_report(scan_id: str, fmt: str) -> dict:
                          f"Choose one of: {', '.join(FORMATS)}")
     report_id = "rep_" + secrets.token_hex(8)
     generated_at = db.now()
-    context = _load_context(str(scan_id).strip(), report_id, generated_at)
+    context = _load_context(str(scan_id).strip(), report_id, generated_at, assessment)
 
     path = _unique_path(str(scan_id).strip(), fmt)
     try:

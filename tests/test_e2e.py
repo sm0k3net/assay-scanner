@@ -44,7 +44,7 @@ def _finding_text(finding: dict) -> str:
 def test_e2e_scan_findings_and_reports():
     started_at = time.monotonic()
     with ensure_lab(9090) as (lab_url, _started_here):
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-API-Key": "test-only-key"}) as client:
             project = client.post("/api/projects", json={
                 "name": f"E2E pytest {os.getpid()}-{int(time.time())}",
                 "client": "Aegis QA", "description": "pytest e2e",

@@ -679,6 +679,10 @@ def test_web_urls_canonical_dedupe_preserves_order(tmp_path):
         shared={"urls": ["https://example.com/", "http://example.com/",
                          "https://example.com/#fragment"]},
     )
+    # An HTTPS-only URL does not authorize downgrades, alternate ports or other hosts.
+    ctx.shared["urls"].extend(["https://other.test/", "https://example.com:8443/"])
+    assert web_urls(ctx) == ["https://example.com/"]
+    ctx.targets.append(ToolTarget(host="example.com", kind="url", url="http://example.com/"))
     assert web_urls(ctx) == ["https://example.com/", "http://example.com/"]
 
 
@@ -1011,3 +1015,10 @@ def test_whatweb_parses_json_log_and_aggregates_technologies(tmp_path):
     assert "Python 3.9.6" in ctx.shared["technologies"]
     assert outcome.summary["hosts_detail"][0]["host"] == "127.0.0.1:9090"
     assert "host.docker.internal" in " ".join(executor.calls[0][1])
+
+
+def test_nikto_no_reports_is_failure(tmp_path):
+    ctx, _ = make_ctx(tmp_path, NiktoTool, lambda *args: ExecResult(1, "Invalid output format"),
+                      targets=[ToolTarget(host="example.test", kind="url", url="https://example.test/")])
+    outcome = NiktoTool().run(ctx)
+    assert not outcome.ok and outcome.summary["failures"] == 1

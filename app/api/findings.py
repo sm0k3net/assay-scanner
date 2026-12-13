@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from ..core.csvsafe import safe_row
 import io
 from datetime import datetime, timezone
 
@@ -300,7 +301,7 @@ def export_findings(project_id: str | None = None, scan_id: str | None = None,
     writer = csv.writer(buffer, quoting=csv.QUOTE_ALL, lineterminator="\r\n")
     writer.writerow(EXPORT_COLUMNS)
     for item in items:
-        writer.writerow(_csv_row(item))
+        writer.writerow(safe_row(_csv_row(item)))
     payload = ("\ufeff" + buffer.getvalue()).encode("utf-8")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     filename = f"aegis-findings-{stamp}.csv"

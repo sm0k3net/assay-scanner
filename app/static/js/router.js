@@ -40,8 +40,7 @@ export class Router {
 
   start() {
     if (!location.hash || location.hash === "#") {
-      location.replace(`#${DEFAULT_ROUTE}`);
-      return;
+      history.replaceState(null, "", `#${DEFAULT_ROUTE}`);
     }
     window.addEventListener("hashchange", this.handle);
     this.resolve();

@@ -67,7 +67,7 @@ def test_explicit_docker_mode_never_falls_back_to_host():
     assert ExecutorManager(mode="docker").backend_for("not-a-real-tool") is None
 
 
-def test_discovery_propagation_is_suffix_and_address_policy_validated():
+def test_dns_evidence_never_expands_scope():
     targets = [ToolTarget(host="example.com", kind="domain")]
     shared = {
         "subdomains": ["api.example.com", "attacker.example.net"],
@@ -78,7 +78,7 @@ def test_discovery_propagation_is_suffix_and_address_policy_validated():
     }
     propagated = _propagate_discoveries(targets, shared, 10, _Log())
     assert [target.host for target in propagated] == [
-        "example.com", "api.example.com", "192.0.2.10"
+        "example.com"
     ]
 
 

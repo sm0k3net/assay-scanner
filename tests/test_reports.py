@@ -9,6 +9,7 @@ import csv
 import io
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -478,15 +479,6 @@ def _seed() -> None:
     })
 
 
-def _pdf_pages(path: Path) -> int:
-    data = path.read_bytes()
-    count = len(re.findall(rb"/Type\s*/Page\b", data))
-    if count:
-        return count
-    match = re.search(rb"/Count\s+(\d+)", data)
-    return int(match.group(1)) if match else 0
-
-
 def _cleanup() -> None:
     """Remove only the rows and files created by this module."""
     scan_ids = (SCAN, EMPTY_SCAN, INFO_SCAN, PARTIAL_SCAN)
@@ -522,7 +514,7 @@ def seeded():
 
 @pytest.fixture(scope="session")
 def generated(seeded):
-    return {fmt: reports.generate_report(SCAN, fmt) for fmt in ("html", "csv", "pdf")}
+    return {fmt: reports.generate_report(SCAN, fmt) for fmt in ("html", "csv")}
 
 
 def test_html_report(generated):
@@ -649,7 +641,7 @@ def test_csv_report(generated):
     by_name = {row[header.index("name")]: row for row in rows[1:]}
     row = by_name["Reflected cross-site scripting in search"]
     assert row[header.index("severity")] == "high"
-    assert row[header.index("confidence")] == "confirmed"
+    assert row[header.index("confidence")] == "likely"  # Legacy row has no validation method.
     assert row[header.index("host")] == "203.0.113.10"
     assert row[header.index("port")] == "6379"
     assert row[header.index("status")] == "assigned"
@@ -673,18 +665,23 @@ def test_csv_report(generated):
     assert fp_row[header.index("confidence")] == "likely"
 
 
-def test_pdf_report(generated):
-    if not config.CHROME_PATH:
+def test_pdf_report(seeded):
+    try:
+        ready = config.CHROME_PATH and subprocess.run(
+            [config.CHROME_PATH, "--version"], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        ready = False
+    if not ready:
         try:
             import weasyprint  # noqa: F401
         except Exception:
             pytest.skip("neither headless Chrome nor WeasyPrint is available")
-    out = generated["pdf"]
+    out = reports.generate_report(SCAN, "pdf")
     path = Path(out["path"])
     assert out["format"] == "pdf"
     assert path.exists() and path.stat().st_size > 2048
     assert path.read_bytes()[:5] == b"%PDF-"
-    pages = _pdf_pages(path)
+    pages = reports._pdf_page_count(path)
     assert pages >= 8, f"expected an infrastructure report of 8+ pages, got {pages}"
 
     found = reports.report_file(out["id"])
@@ -697,11 +694,10 @@ def test_pdf_report(generated):
 def test_list_and_locate(generated):
     assert reports.report_file("rep_missing") is None
     rows = reports.list_reports(SCAN)
-    assert len(rows) == 3
-    assert {row["format"] for row in rows} == {"html", "csv", "pdf"}
+    assert set(generated) <= {row["format"] for row in rows}
     assert all(row["url"] == f"/api/reports/{row['id']}/download" for row in rows)
 
-    for fmt in ("html", "csv", "pdf"):
+    for fmt in generated:
         found = reports.report_file(generated[fmt]["id"])
         assert found is not None
         path, row = found

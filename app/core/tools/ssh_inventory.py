@@ -441,8 +441,9 @@ class SshInventoryTool(BaseTool):
         passphrase = str(credential.get("passphrase") or "")
         auth_type = str(credential.get("auth_type") or "password").strip().lower()
         target = str(credential.get("target") or "").strip()
-        if not target:
-            target = str(ctx.targets[0].host) if ctx.targets else ""
+        if not target or target.lower() not in {t.host.lower() for t in ctx.targets}:
+            return ToolOutcome(ok=False, error="SSH credential must match an explicit scan target",
+                               summary=summary)
         try:
             port = int(credential.get("port") or 22)
         except (TypeError, ValueError):
@@ -458,7 +459,8 @@ class SshInventoryTool(BaseTool):
         client = None
         try:
             client = paramiko_module.SSHClient()
-            client.set_missing_host_key_policy(paramiko_module.AutoAddPolicy())
+            client.load_system_host_keys()
+            client.set_missing_host_key_policy(paramiko_module.RejectPolicy())
             kwargs: dict[str, Any] = {
                 "hostname": target, "port": port, "username": username,
                 "timeout": CONNECT_TIMEOUT, "banner_timeout": BANNER_TIMEOUT,
@@ -526,7 +528,15 @@ class SshInventoryTool(BaseTool):
                     break
             if not packages:
                 limitations.append("no package inventory could be collected")
+            # Preserve the existing bounded observation without exposing it in step logs.
+            if packages and _status == 0:
+                ctx.shared.setdefault("software_snapshots", {})[target.lower()] = {
+                    "product": os_id or os_name or "unknown", "release": os_version or "unknown",
+                    "packages": packages,
+                }
             summary["packages"] = len(packages)
+            if len(packages) >= MAX_PACKAGES:
+                limitations.append("Package inventory reached its collection limit")
             if budget <= 0:
                 limitations.append(f"command output capped at {MAX_OUTPUT} bytes")
             ctx.log(f"ssh_inventory: {len(packages)} package(s) inventoried on {target}")
@@ -557,7 +567,10 @@ class SshInventoryTool(BaseTool):
             summary["eol"] = sum(1 for f in findings if f.get("eol"))
             summary["findings"] = len(findings)
             summary["duration_s"] = round(time.monotonic() - started, 2)
-            return ToolOutcome(findings=findings, summary=summary)
+            incomplete = (not packages or _status != 0 or len(packages) >= MAX_PACKAGES
+                          or budget <= 0 or failures > 0)
+            return ToolOutcome(findings=findings, summary=summary,
+                               status="partial" if incomplete else "completed")
         except Exception as exc:  # noqa: BLE001 - never leak the secret in errors
             summary["duration_s"] = round(time.monotonic() - started, 2)
             message = _redact(f"{type(exc).__name__}: {exc}", secret, passphrase)[:400]

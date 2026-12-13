@@ -54,14 +54,6 @@ const FALLBACK_TOOLS = [
   { name: "hydra", label: "Hydra", phase: "verification-exploitation", available: true, binary: "hydra", description: "Credential-strength checks. Requires double opt-in.", intrusive: true },
 ];
 
-const NMAP_SCRIPTS = [
-  ["vulners", "vulners", "CVE lookup from service versions (safe, needs network)"],
-  ["smb-vuln-ms17-010", "smb-vuln-ms17-010", "SMBv1 EternalBlue check"],
-  ["smb-vuln-*", "smb-vuln-*", "All SMB vulnerability scripts"],
-  ["ssl-enum-ciphers", "ssl-enum-ciphers", "TLS protocol and cipher inventory"],
-  ["http-headers", "http-headers", "HTTP response header audit"],
-];
-
 const NUCLEI_SEVERITIES = [
   ["critical,high,medium,low", "Critical → Low (default)"],
   ["critical,high", "Critical & high"],
@@ -84,14 +76,11 @@ const DEFAULT_OPTIONS = {
   max_retries: 1,
   version_intensity: 5,
   host_timeout: 0,
-  ffuf_wordlist: "",
   ffuf_verify: true,
   ffuf_autocalibrate: true,
   ffuf_threads: 40,
   ffuf_extensions: ".php,.bak,.old,.zip",
   ffuf_recursion: false,
-  nmap_scripts: ["vulners"],
-  os_detection: false,
   nuclei_tags: "",
   nuclei_exclude_tags: "",
   nuclei_severity: "critical,high,medium,low",
@@ -103,7 +92,6 @@ const DEFAULT_OPTIONS = {
   hydra_allow_bruteforce: false,
   hydra_acknowledge: false,
   credential_id: "",
-  headersText: "",
 };
 
 function initialState() {
@@ -350,7 +338,6 @@ function stepConfigure() {
         <div class="divider mt-16 mb-16"></div>
         <p class="detail-label">Content discovery · ffuf</p>
         <div class="form-grid">
-          <div class="field full"><label for="opt-wordlist">Wordlist path</label><input class="input mono" id="opt-wordlist" data-opt="ffuf_wordlist" value="${esc(options.ffuf_wordlist)}" placeholder="Leave empty for the bundled common-content list"><span class="hint">Optional path on the executor. Empty uses Assay' bundled, soft-404-safe list.</span></div>
           <div class="field"><label for="opt-ffuf-threads">Threads</label><input class="input" id="opt-ffuf-threads" type="number" min="1" max="200" data-opt="ffuf_threads" value="${esc(options.ffuf_threads)}"></div>
           <div class="field"><label for="opt-ffuf-ext">Extensions</label><input class="input mono" id="opt-ffuf-ext" data-opt="ffuf_extensions" value="${esc(options.ffuf_extensions)}" placeholder=".php,.bak,.old,.zip"><span class="hint">Comma-separated suffixes tried for every word. Empty disables.</span></div>
           <div class="field" style="justify-content:flex-end;gap:8px">
@@ -375,22 +362,6 @@ function stepConfigure() {
           <div class="field"></div>
         </div>
 
-        <p class="detail-label">Infrastructure · nmap</p>
-        <div class="form-grid">
-          <div class="field full">
-            <span class="field-label">NSE scripts</span>
-            <div class="row wrap" style="gap:8px 16px">
-              ${NMAP_SCRIPTS.map(([value, label, hint]) => `<label class="check" title="${esc(hint)}"><input type="checkbox" data-nmap-script value="${esc(value)}" ${options.nmap_scripts.includes(value) ? "checked" : ""}> <span class="mono">${esc(label)}</span></label>`).join("")}
-            </div>
-            <span class="hint">NSE output is parsed for CVEs and missing-patch evidence. Only run scripts you are authorized to use.</span>
-          </div>
-          <div class="field">
-            <label class="check"><input type="checkbox" data-opt="os_detection" ${options.os_detection ? "checked" : ""}> OS detection (<span class="mono">-O</span>)</label>
-            <span class="hint">Requires elevated privileges; adds OS family/version to the asset inventory.</span>
-          </div>
-        </div>
-
-        <div class="divider mt-16 mb-16"></div>
         <p class="detail-label">Templates · nuclei</p>
         <div class="form-grid">
           <div class="field"><label for="opt-nuclei-tags">Include tags</label><input class="input mono" id="opt-nuclei-tags" data-opt="nuclei_tags" value="${esc(options.nuclei_tags)}" placeholder="cve,exposure,misconfig"><span class="hint">Comma separated. Empty uses safe defaults.</span></div>
@@ -436,13 +407,6 @@ function stepConfigure() {
           </div>
         </div>
 
-        <div class="divider mt-16 mb-16"></div>
-        <p class="detail-label">Custom HTTP headers</p>
-        <div class="field">
-          <label for="opt-headers">Headers <span class="hint" style="font-weight:400">one per line, <span class="mono">Name: value</span></span></label>
-          <textarea class="textarea mono" id="opt-headers" rows="3" data-opt="headersText" placeholder="Authorization: Bearer ***&#10;X-Scope: assessment">${esc(options.headersText)}</textarea>
-          <span class="hint">Applied to web tools. Never paste production secrets into shared notes.</span>
-        </div>
       </div>
     </details>
   </div>
@@ -462,8 +426,6 @@ function optionChips() {
     `${fmtNumber(o.rate_limit)} req/s`,
     `timeout ${fmtNumber(o.tool_timeout)}s`,
     `ports ${o.ports}`,
-    `nmap: ${o.nmap_scripts.length ? o.nmap_scripts.join(", ") : "service scan"}`,
-    o.os_detection ? "OS detection" : "",
     `nuclei: ${o.nuclei_severity || "default"}`,
     o.nuclei_tags ? `tags ${o.nuclei_tags}` : "",
     `ffuf: ${o.ffuf_autocalibrate ? "auto-calibrated" : "raw"}${o.ffuf_verify ? " · verified" : ""}`,
@@ -592,10 +554,6 @@ function setStep(next) {
 }
 
 function buildOptions() {
-  const headers = state.options.headersText
-    .split("\n").map((line) => line.trim()).filter(Boolean)
-    .filter((line) => /^[A-Za-z0-9!#$%&'*+.^_`|~-]+:\s*\S/.test(line) || /^[A-Za-z0-9-]+:\s*\S/.test(line));
-  const scripts = state.options.nmap_scripts;
   const options = {
     ports: state.options.ports,
     nmap_ports: state.options.ports,
@@ -603,16 +561,10 @@ function buildOptions() {
     rate: Number(state.options.rate_limit) || 150,
     max_hosts: Number(state.options.max_hosts) || 512,
     tool_timeout: Number(state.options.tool_timeout) || 900,
-    wordlist: state.options.ffuf_wordlist,
-    ffuf_wordlist: state.options.ffuf_wordlist,
     ffuf_verify: Boolean(state.options.ffuf_verify),
     verify: Boolean(state.options.ffuf_verify),
     autocalibrate: Boolean(state.options.ffuf_autocalibrate),
     threads: Number(state.options.ffuf_threads) || 40,
-    scripts: scripts.join(","),
-    nmap_scripts: scripts,
-    os_detection: Boolean(state.options.os_detection),
-    args: state.options.os_detection ? "-O --osscan-limit" : "",
     tags: state.options.nuclei_tags.trim(),
     exclude_tags: state.options.nuclei_exclude_tags.trim(),
     nuclei_tags: state.options.nuclei_tags.trim(),
@@ -628,7 +580,6 @@ function buildOptions() {
     allow_credential_attacks: Boolean(state.options.hydra_allow_bruteforce && state.options.hydra_acknowledge),
     hydra_acknowledge: Boolean(state.options.hydra_acknowledge),
     credential_id: state.options.credential_id || "",
-    extra_headers: headers,
   };
   return options;
 }
@@ -797,12 +748,6 @@ export async function wizardView(ctx) {
       render({ preserveScroll: true });
       return;
     }
-    if (target.dataset.nmapScript !== undefined) {
-      const value = target.value;
-      if (target.checked) state.options.nmap_scripts = [...new Set([...state.options.nmap_scripts, value])];
-      else state.options.nmap_scripts = state.options.nmap_scripts.filter((item) => item !== value);
-      return;
-    }
     if (target.id === "auth-confirm") {
       state.auth.confirmed = target.checked;
       const launch = root.querySelector('[data-action="launch"]');
@@ -821,7 +766,6 @@ export async function wizardView(ctx) {
     }
     if (target.dataset.opt) {
       const key = target.dataset.opt;
-      if (key === "nmap_scripts") return;
       state.options[key] = target.type === "checkbox" ? target.checked
         : target.type === "number" ? Number(target.value) : target.value;
       if ((key === "hydra_allow_bruteforce" || key === "hydra_acknowledge") && target.checked) {

@@ -29,7 +29,7 @@ def meta():
         "profiles": {k: {"label": v["label"], "description": v["description"],
                          "tools": v["tools"]} for k, v in config.PROFILES.items()},
         "severities": config.SEVERITIES,
-        "default_options": scanning.default_options(),
+        "default_options": scanning.public_options(scanning.default_options()),
         "require_authorization": config.REQUIRE_AUTHORIZATION,
     }
 
@@ -397,7 +397,8 @@ def dashboard(days: int = 30, project_id: str | None = None):
         "recent_scans": recent_scans, "recent_findings": recent_findings,
         "top_tools": top_tools,
         "active_scans": int(active["c"]) if active else 0,
-        "tools_available": len(tool_names()),
+        "tools_available": sum(bool(tool.get("available")) for tool in runtime.tool_catalog()),
+        "tools_registered": len(tool_names()),
         "version": config.VERSION,
         "disk_free": shutil.disk_usage(config.DATA_DIR).free,
     }

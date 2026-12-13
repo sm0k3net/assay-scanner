@@ -167,7 +167,6 @@ def default_options() -> dict:
         "tool_timeout": config.TOOL_TIMEOUT,
         "scan_timeout": config.SCAN_TIMEOUT,
         "request_timeout": 10,
-        "ffuf_wordlist": "",
         "ffuf_threads": 40,
         "ffuf_extensions": ".php,.bak,.old,.zip",
         "ffuf_recursion": False,
@@ -197,9 +196,25 @@ def default_options() -> dict:
     }
 
 
+def forbidden_option(key: str) -> bool:
+    return key.endswith("_args") or key in {
+        "args", "wordlist", "ffuf_wordlist", "scripts", "nmap_script", "nmap_scripts",
+        "nuclei_templates", "extra_headers", "ffuf_extra_headers", "nuclei_extra_headers",
+    }
+
+
+def public_options(options: dict) -> dict:
+    return {key: value for key, value in options.items()
+            if not forbidden_option(key) and not key.startswith("_")
+            and key not in {"hydra_users", "hydra_passwords"}}
+
+
 def sanitize_options(raw: dict | None) -> dict:
     opts = default_options()
     incoming = raw or {}
+    for key in incoming:
+        if forbidden_option(key):
+            raise ValueError(f"unsupported scan option: {key}")
     if "ports" in incoming and "nmap_ports" not in incoming:
         incoming = {**incoming, "nmap_ports": incoming["ports"]}
     for key, value in incoming.items():
@@ -209,7 +224,7 @@ def sanitize_options(raw: dict | None) -> dict:
         elif key in {"rate_limit", "nuclei_rate_limit", "ffuf_threads"}:
             opts[key] = _coerce_int(value, opts.get(key, 100), 1, 500)
         elif key == "max_hosts":
-            opts[key] = _coerce_int(value, config.MAX_HOSTS, 1, 4096)
+            opts[key] = _coerce_int(value, config.MAX_HOSTS, 1, config.MAX_HOSTS)
         elif key in {"tool_timeout", "scan_timeout", "request_timeout", "zap_timeout",
                      "sqlmap_level", "sqlmap_risk", "ffuf_timeout", "nmap_host_timeout"}:
             ceiling = 86400 if key in {"tool_timeout", "scan_timeout"} else 3600
@@ -225,14 +240,12 @@ def sanitize_options(raw: dict | None) -> dict:
                 opts[key] = False
             else:
                 raise ValueError(f"invalid boolean option: {key}")
-        elif key in {"hydra_users", "hydra_passwords", "nuclei_tags", "extra_headers"}:
+        elif key in {"hydra_users", "hydra_passwords", "nuclei_tags"}:
             if isinstance(value, list):
                 opts[key] = [str(v)[:200] for v in value][:100]
             elif isinstance(value, str):
                 opts[key] = [v.strip() for v in value.splitlines() if v.strip()][:100]
-        elif key in {"ffuf_wordlist", "nuclei_severity", "nmap_timing", "user_agent",
-                     "nmap_args", "nuclei_args", "ffuf_args", "sqlmap_args", "zap_args",
-                     "nmap_script", "nuclei_templates", "zap_mode", "credential_id",
+        elif key in {"nuclei_severity", "nmap_timing", "user_agent", "zap_mode", "credential_id",
                      "udp_ports", "port_profile"}:
             opts[key] = str(value)[:500]
         elif key == "scan_transport":
@@ -281,7 +294,7 @@ def _validate_scan_scope(targets: list[dict], max_hosts: int) -> None:
         raise ValueError("scope validation failed: " + "; ".join(errors[:5]))
 
 
-def create_scan(payload: ScanCreate) -> dict:
+def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> dict:
     from .tools.registry import tool_names
 
     project = db.query_one("SELECT * FROM projects WHERE id = ?", (payload.project_id,))
@@ -294,11 +307,14 @@ def create_scan(payload: ScanCreate) -> dict:
                        (payload.project_id,))
     if not targets:
         raise ValueError("project has no targets; add at least one target first")
-    selected_ids = payload.target_ids or [t["id"] for t in targets]
+    selected_ids = list(dict.fromkeys(payload.target_ids or [t["id"] for t in targets]))
     by_id = {t["id"]: t for t in targets}
     missing = [tid for tid in selected_ids if tid not in by_id]
     if missing:
         raise ValueError(f"targets not found in this project: {', '.join(missing[:5])}")
+
+    if approved_scope is not None and {tid: by_id[tid]["value"] for tid in selected_ids} != approved_scope:
+        raise ValueError("Scheduled targets changed; renew authorization")
 
     known = set(tool_names())
     requested = [t for t in (payload.tools or []) if t]
@@ -335,8 +351,7 @@ def create_scan(payload: ScanCreate) -> dict:
         options["credential_id"] = credential_id
     profile_tools = config.PROFILES.get(payload.profile, {}).get("tools", [])
     if profile_tools and set(tools) - set(profile_tools):
-        # custom selection on a named profile is allowed; the profile label stays informational
-        pass
+        raise ValueError("selected tools are outside the named profile")
 
     scan_id = db.uid("scn_")
     created = db.now()
@@ -518,7 +533,7 @@ def serialize_scan(row: dict, severity: dict | None = None,
         "created_at": row["created_at"], "started_at": row.get("started_at"),
         "finished_at": row.get("finished_at"),
         "enabled_tools": db.loads(row.get("enabled_tools"), []),
-        "options": db.loads(row.get("options"), {}),
+        "options": public_options(db.loads(row.get("options"), {})),
         "stats": db.loads(row.get("stats"), {}),
         "error": row.get("error") or "",
         "authorization_note": row.get("authorization_note") or "",

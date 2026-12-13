@@ -193,7 +193,7 @@ def _seed() -> None:
 @pytest.fixture(scope="module")
 def client():
     _seed()
-    with TestClient(app) as test_client:
+    with TestClient(app, headers={"X-API-Key": "test-only-key"}) as test_client:
         scheduler.stop_scheduler()  # no background ticks during schedule tests
         yield test_client
         scheduler.stop_scheduler()
@@ -385,13 +385,17 @@ def test_credential_scan_binding_and_validation(client):
 
 
 def test_schedule_lifecycle_and_fake_clock(client):
+    assert client.post("/api/schedules", json={"project_id": VP, "name": "unapproved"}).status_code == 400
     created = client.post("/api/schedules", json={
+        "authorization": {"confirmed": True},
         "project_id": VP, "name": "nightly assets", "profile": "custom",
         "tools": ["nmap"], "interval_hours": 2, "enabled": True,
     })
     assert created.status_code == 201, created.text
     schedule = created.json()
     schedule_id = schedule["id"]
+    assert schedule["target_ids"]
+    assert client.patch(f"/api/schedules/{schedule_id}", json={"profile": "deep"}).status_code == 400
     next_run = datetime.fromisoformat(schedule["next_run_at"])
     delta_h = next_run - datetime.now(timezone.utc)
     assert timedelta(hours=1, minutes=50) < delta_h <= timedelta(hours=2, minutes=5)
@@ -438,6 +442,7 @@ def test_schedule_lifecycle_and_fake_clock(client):
 
     # Missing project disables the schedule instead of failing forever.
     orphan = client.post("/api/schedules", json={
+        "authorization": {"confirmed": True},
         "project_id": VP2, "name": "orphan", "profile": "custom",
         "tools": ["nmap"], "interval_hours": 1, "enabled": True,
     }).json()

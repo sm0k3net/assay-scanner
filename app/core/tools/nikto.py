@@ -159,7 +159,7 @@ class NiktoTool(BaseTool):
             budget = ctx.timeout(600)
             seen: set[tuple[str, str, str]] = set()
             total_items = 0
-            failures = 0
+            failures = successes = 0
 
             try:
                 ctx.write_remote(".nikto-keep", "")
@@ -191,10 +191,15 @@ class NiktoTool(BaseTool):
                     text = ctx.read_remote(out_name)
                 except Exception:
                     text = ""
-                if not text.strip():
+                try:
+                    valid_report = isinstance(json.loads(text), list)
+                except ValueError:
+                    valid_report = False
+                if not result.ok or not valid_report:
                     failures += 1
                     ctx.log(f"nikto: no report for {original_url}")
                     continue
+                successes += 1
                 local = ctx.copy_out(out_name, out_name)
                 if local:
                     artifacts.append(str(local))
@@ -257,12 +262,18 @@ class NiktoTool(BaseTool):
                 "findings": len(findings),
                 "duration_s": duration,
             }
+            summary["successful_targets"] = successes
+            if not successes:
+                summary["failures"] = failures
+                return ToolOutcome(ok=False, error="No target produced a successful report",
+                                   summary=summary, artifacts=artifacts)
             if failures:
                 summary["failures"] = failures
             if len(findings) > MAX_FINDINGS:
                 summary["findings_truncated"] = len(findings) - MAX_FINDINGS
                 findings = findings[:MAX_FINDINGS]
-            return ToolOutcome(findings=findings, summary=summary, artifacts=artifacts)
+            return ToolOutcome(findings=findings, summary=summary, artifacts=artifacts,
+                               status="partial" if successes < len(urls) else "completed")
         except Exception as exc:  # noqa: BLE001
             ctx.log(f"nikto adapter error: {exc}")
             return ToolOutcome(ok=False, error=f"nikto adapter failed: {exc}",

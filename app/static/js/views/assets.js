@@ -1,3 +1,4 @@
+import { mountInventory, monitorInventory } from "./inventory.js";
 /* Asset inventory — filters, table/cards, detail page and inspect drawer. */
 
 import { api } from "../api.js";
@@ -165,6 +166,7 @@ export async function assetsView(ctx) {
     </div>
   </div>
 
+  <div id="a-monitor"></div>
   <div id="a-table">${skeletonTable(8)}</div>`;
 
   const tableEl = outlet.querySelector("#a-table");
@@ -274,6 +276,7 @@ export async function assetsView(ctx) {
   async function load() {
     if (controller) controller.abort();
     controller = new AbortController();
+    monitorInventory(outlet.querySelector("#a-monitor"), state.project, AbortSignal.any([controller.signal, ctx.signal]));
     tableEl.innerHTML = skeletonTable(8);
     outlet.querySelector("#a-count").textContent = "Loading assets…";
     try {
@@ -354,7 +357,7 @@ function serviceRows(services) {
     return `<tr>
       <td data-label="Port"><span class="service-port">${esc(service.port ?? "—")}</span><span class="muted tiny">/${esc(service.protocol || "tcp")}</span></td>
       <td data-label="Service"><div class="cell-main">${esc(service.service || "unknown")}</div>${service.state ? `<div class="cell-sub"><span class="service-state">${esc(service.state)}</span></div>` : ""}</td>
-      <td data-label="Product"><div class="truncate" style="max-width:220px">${esc(service.product || "—")} ${esc(service.version || "")}</div>${service.banner ? `<div class="cell-sub"><span class="mono">${esc(service.banner)}</span></div>` : ""}</td>
+      <td data-label="Product"><div class="truncate" style="max-width:220px">${esc(service.product || "—")} ${esc(service.version || "")}</div><div class="cell-sub">Support hint · ${esc(service.support?.state || "unknown")} ${esc(service.support?.end || "")}</div>${service.banner ? `<div class="cell-sub"><span class="mono">${esc(service.banner)}</span></div>` : ""}</td>
       <td data-label="CPE"><span class="mono tiny muted">${esc(cpes[0] || "—")}${cpes.length > 1 ? ` +${cpes.length - 1}` : ""}</span></td>
       <td data-label="First seen" class="muted nowrap">${service.first_seen ? fmtDate(service.first_seen) : "—"}</td>
     </tr>`;
@@ -534,8 +537,10 @@ export async function assetView(ctx) {
       <a class="btn btn-primary" href="#/scans/new?project=${esc(asset.project_id || "")}">${icon("play")}Scan project</a>
     </div>
   </div>
+  <div id="software"></div>
   <div id="asset-body">${assetShell(asset)}</div>`;
 
+  mountInventory(outlet.querySelector("#software"), asset, ctx.signal);
   bindOwnerForm(outlet, asset, ctx);
   outlet.querySelector("#asset-inspect")?.addEventListener("click", () => openDrawer({
     title: asset.host,

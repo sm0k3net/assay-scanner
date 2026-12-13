@@ -1,0 +1,85 @@
+"""Browser smoke test against an isolated local instance. No scan jobs."""
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+
+from playwright.sync_api import sync_playwright
+
+
+def check_console(url, key):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("ASSAY_CHROME"))
+        page = browser.new_page()
+        page.set_default_timeout(10000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(url)
+        page.wait_for_selector("#signin button:enabled")
+        page.fill("#access-key", key)
+        page.click("#signin button")
+        page.wait_for_selector(".coverage-strip")
+        assert "Dashboard" in page.title()
+        page.set_viewport_size({"width": 390, "height": 800})
+        assert page.evaluate("document.body.scrollWidth") <= 390
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.click("[data-outcome=partial]")
+        page.wait_for_selector("#s-status")
+        assert page.input_value("#s-status") == "partial"
+        page.keyboard.press("Control+k")
+        page.keyboard.type("sched")
+        page.locator(".suggest-item").first.click()
+        page.wait_for_selector("#sc-refresh")
+        page.set_viewport_size({"width": 390, "height": 800})
+        page.goto(url + "/#/assets?project=demo")
+        page.wait_for_selector("#a-monitor summary")
+        page.goto(url + "/#/assets/demoasset")
+        sample = Path(__file__).resolve().parents[1] / "docs/samples/management.json"
+        page.locator("#software input[type=file]").set_input_files(str(sample))
+        page.get_by_text("Example Desktop", exact=False).first.wait_for()
+        page.get_by_label("Software filter").select_option("advisories")
+        page.get_by_text("1–1 of 1").wait_for()
+        with page.expect_download() as download:
+            page.get_by_text("Download review").click()
+        assert "DEMO-001" in download.value.path().read_text()
+        page.click("#mobile-more")
+        page.click("#signout")
+        page.wait_for_selector("#signin")
+        assert page.request.get(url + "/api/status").status == 401
+        assert not errors, errors
+        browser.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        key = secrets.token_urlsafe(32)
+        host = "127.0.0.1"
+        url = f"http://{host}:18769"
+        env = dict(os.environ, ASSAY_DATA_DIR=folder, ASSAY_DB_PATH=f"{folder}/qa.db",
+                   ASSAY_API_KEY=key, ASSAY_HOST=host, ASSAY_PORT="18769",
+                   ASSAY_ALLOWED_HOSTS=host, ASSAY_SCHEDULER="0", ASSAY_EXECUTOR="host")
+        server = subprocess.Popen([sys.executable, "-m", "app"], env=env,
+                                  cwd=Path(__file__).resolve().parents[1])
+        try:
+            for _ in range(100):
+                if server.poll() is not None:
+                    raise RuntimeError("QA instance failed to start")
+                try:
+                    with urlopen(url + "/api/health", timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                raise RuntimeError("QA instance failed health check")
+            with sqlite3.connect(env["ASSAY_DB_PATH"]) as conn:
+                conn.execute("INSERT INTO projects(id,name) VALUES('demo','Inventory QA')")
+                conn.execute("INSERT INTO assets(id,project_id,host) VALUES('demoasset','demo','finance.example.test')")
+            check_console(url, key)
+        finally:
+            server.terminate()
+            server.wait(timeout=15)
