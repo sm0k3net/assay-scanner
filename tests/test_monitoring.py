@@ -388,6 +388,11 @@ def test_host_review(site, platform):
     assert c.post(path, json=snap).is_success
     result = checks()
     assert result["PKG-02"]["result"] == "pass"
+    current = c.get(path).json()
+    coverage = current["snapshot"]["configuration"]["coverage"]
+    assert coverage["version_checks"] == 1 and coverage["matched_settings"] == 2
+    assert c.get(path + "?view=unmapped").json()["total"] == 0
+    assert c.get(path + "?view=mismatch").json()["total"] == 0
     assert result["AUD-01"]["prior"] == "fail" and result["AUD-01"]["result"] == "pass"
     assert "fail → pass" in c.get(path + "/report").text
     row = c.get(
@@ -432,5 +437,44 @@ def test_arf_and_standalone(site):
     assert c.post(path + "xccdf", json={"xml": test}).is_success
     newer = test.replace("2025-02", "2025-03")
     both = arf(newer, (samples / "oval.xml").read_text())
+    receipt = c.post(path + "scap", json={"xml": both})
+    assert receipt.is_success, receipt.text
+    assert set(receipt.json()["sources"]) == {"xccdf", "oval"}
     for kind in ("oval", "xccdf"):
         assert c.post(path + kind, json={"xml": both}).is_success
+    # A newer XCCDF and an older OVAL must roll back together.
+    mixed = both.replace("2025-03", "2025-04").replace("2025-02", "2024-02")
+    assert c.post(path + "scap", json={"xml": mixed}).status_code == 422
+    assert (
+        c.get(path.rstrip("/") + "?source=xccdf")
+        .json()["snapshot"]["observed_at"]
+        .startswith("2025-03")
+    )
+
+
+def test_source_stream_profile_selection():
+    from scripts.benchmark_profile import draft
+
+    xml = """<data-stream-collection xmlns="http://scap.nist.gov/schema/scap/source/1.2">
+    <component><Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="checklist">
+    <version>1</version><Profile id="base"><select idref="disabled" selected="false"/></Profile>
+    <Profile id="level" extends="base"><select idref="added" selected="true"/></Profile>
+    <Group id="disabled"><Rule id="nested"/></Group>
+    <Rule id="default"/><Rule id="added" selected="false"/>
+    </Benchmark></component></data-stream-collection>"""
+    args = dict(
+        benchmark="checklist",
+        revision="1",
+        profile="level",
+        platform="linux",
+        product="Example",
+        release="1",
+        rules="profile",
+    )
+    assert {r.rule for r in draft(xml, args).profiles[0].rules} == {"default", "added"}
+    for invalid in [
+        xml.replace('extends="base"', 'extends="level"'),
+        xml.replace('idref="added"', 'idref="missing"'),
+    ]:
+        with pytest.raises(ValueError):
+            draft(invalid, args)

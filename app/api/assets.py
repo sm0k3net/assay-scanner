@@ -373,7 +373,7 @@ def add_inventory(asset_id: str, snapshot: inventory.Snapshot):
 def get_inventory(asset_id: str, source: Literal["management", "ssh", "xccdf", "oval"] = "management",
                   q: str = Query("", max_length=200), limit: int = Query(100, ge=1, le=500),
                   offset: int = Query(0, ge=0),
-                  view: Literal["all", "updates", "advisories", "expired", "changes"] = "all"):
+                  view: Literal["all", "updates", "advisories", "expired", "changes", "unmapped", "mismatch"] = "all"):
     """Read the latest source-specific snapshot, its baseline and software changes."""
     _asset_row(asset_id)
     data = inventory.current(asset_id, source)
@@ -385,6 +385,9 @@ def get_inventory(asset_id: str, source: Literal["management", "ssh", "xccdf", "
     if view == "changes":
         items = [p for p in items if p["change"] in {"added", "changed"}]
         items.extend(dict(p, change="removed") for p in removed)
+    elif view in {"unmapped","mismatch"}:
+        wanted = "unmapped" if view=="unmapped" else "version mismatch"
+        items=[p for p in items if p.get("policy","unmapped")==wanted]
     elif view != "all":
         field = {"updates": "update_version", "advisories": "advisories", "expired": "past_support"}[view]
         items = [p for p in items if p[field]]
@@ -445,5 +448,15 @@ def add_oval(asset_id: str, xml: str = Body(embed=True, max_length=4_194_304)):
     from ..core.audit_import import ingest_oval
     try:
         return ingest_oval(_asset_row(asset_id), xml)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/assets/{asset_id}/inventory/scap")
+def add_scap(asset_id: str, xml: str = Body(embed=True, max_length=4_194_304)):
+    """Import a single-host XML result or combined ARF in one transaction."""
+    from ..core.audit_import import ingest_scap
+    try:
+        return ingest_scap(_asset_row(asset_id), xml)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

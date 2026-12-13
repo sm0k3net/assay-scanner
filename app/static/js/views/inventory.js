@@ -30,10 +30,10 @@ export function mountInventory(el, asset, signal) {
     <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option><option value="xccdf">XCCDF audit</option><option value="oval">OVAL compliance</option></select>
     <label class="btn btn-ghost btn-sm">Import JSON, XCCDF, OVAL or ARF<input class="sr-only" type="file" accept=".json,.xml,application/json,application/xml"></label>
     <a hidden class="btn btn-subtle btn-sm" download>Download review</a></div>
-    <p role="alert"></p><div aria-live="polite"></div>
+    <p role="alert"></p><div data-receipt role="status"></div><div aria-live="polite"></div>
     <form class="row wrap" style="gap:8px;margin:12px 0">
       <input class="input" type="search" aria-label="Search packages" placeholder="Package, version or advisory" maxlength="200">
-      <select class="select" aria-label="Software filter"><option value="all">All packages</option><option value="updates">Updates</option><option value="advisories">Advisories</option><option value="expired">Past support</option><option value="changes">Changes</option></select>
+      <select class="select" aria-label="Software filter"><option value="all">All packages</option><option value="updates">Updates</option><option value="advisories">Advisories</option><option value="expired">Past support</option><option value="changes">Changes</option><option value="unmapped">Outside package policy</option><option value="mismatch">Version mismatch</option></select>
       <button class="btn btn-subtle btn-sm">Search</button>
     </form><div data-list></div></div>`;
   const find = selector => el.querySelector(selector);
@@ -52,7 +52,7 @@ export function mountInventory(el, asset, signal) {
       if (signal.aborted || token !== sequence) return;
       find("form").style.display = s ? "" : "none";
       if (!s) {
-        info.textContent = source.value === "oval" ? "Import OVAL 5 results with compliance definitions and one matching project profile." : source.value === "xccdf" ? "Import one XCCDF 1.2 result directly or in ARF. Select OVAL before uploading an ARF containing both formats." : source.value === "ssh" ? "No SSH package observations for this asset." :
+        info.textContent = source.value === "oval" ? "Import OVAL 5 results with compliance definitions and one matching project profile." : source.value === "xccdf" ? "Import one XCCDF 1.2 result directly or in ARF. A combined ARF imports both result types together." : source.value === "ssh" ? "No SSH package observations for this asset." :
           "Import a normalized Linux or Windows management export for " + asset.host + ". Exclude credentials and secrets.";
         return;
       }
@@ -67,6 +67,8 @@ export function mountInventory(el, asset, signal) {
       for (const b of [s.configuration,s.baseline].filter(Boolean)) {
         const rows=b.checks.slice().sort((a,b)=>["fail","unknown","pass","excluded"].indexOf(a.result)-["fail","unknown","pass","excluded"].indexOf(b.result));
         info.insertAdjacentHTML("beforeend",`<details class="audit-checks"><summary>${esc(b.benchmark)} ${esc(b.revision)} / ${esc(b.profile)} · ${esc(b.basis)} · ${b.passed} passed · ${b.failed} failed · ${b.unknown} unknown · ${b.excluded} excluded</summary>
+          ${b.coverage?`<p>${b.coverage.matched_packages} of ${b.coverage.packages} package builds matched a rule · ${b.coverage.version_checks} version comparisons · ${b.coverage.matched_settings} of ${b.coverage.settings} settings mapped</p>
+            ${b.coverage.unmapped_settings.length?`<details><summary>Unmapped settings (${b.coverage.unmapped_settings.length})</summary>${b.coverage.unmapped_settings.map(f=>`<div>${esc(f.service||"System")} / ${esc(f.name)}</div>`).join("")}</details>`:""}`:""}
           ${b.compared_at?`<p>Compared with ${esc(b.compared_at)}</p>`:""}
           <select class="select" aria-label="Filter checks"><option value="">All checks</option><option>fail</option><option>unknown</option><option>pass</option><option>excluded</option><option>changed</option></select>
           ${rows.map(c=>`<p data-result="${esc(c.result)}" data-changed="${!!c.prior&&c.prior!==c.result}">
@@ -93,7 +95,7 @@ export function mountInventory(el, asset, signal) {
         return;
       }
       list.innerHTML = `<div class="table-wrap"><table class="data"><thead><tr><th>Software</th><th>Version</th><th>Update</th><th>Advisories</th><th>Support end</th><th>Change</th></tr></thead><tbody>
-        ${items.map(p=>`<tr><td>${esc(p.name)}<div class="cell-sub">${esc(p.architecture)}</div></td><td>${esc(p.version)}</td><td>${esc(p.update_version || "—")}</td><td>${esc(p.advisories.join(", ") || "—")}</td><td>${esc(p.support_end || p.support?.state || "Unknown")}</td><td>${esc(p.change)} ${p.change==="changed" ? "from "+esc(p.previous_version) : ""}</td></tr>`).join("")}
+        ${items.map(p=>`<tr><td>${esc(p.name)}<div class="cell-sub">${esc(p.architecture)}</div></td><td>${esc(p.version)}<div class="cell-sub">${esc(p.policy||"")}</div></td><td>${esc(p.update_version || "—")}</td><td>${esc(p.advisories.join(", ") || "—")}</td><td>${esc(p.support_end || p.support?.state || "Unknown")}</td><td>${esc(p.change)} ${p.change==="changed" ? "from "+esc(p.previous_version) : ""}</td></tr>`).join("")}
         </tbody></table></div><div class="row wrap" style="gap:12px;margin-top:10px">
         <button class="btn btn-ghost btn-sm" ${offset ? "" : "disabled"}>Previous</button>
         ${total ? (offset+1)+"–"+(offset+items.length)+" of "+total : "No matching packages"}
@@ -113,10 +115,17 @@ export function mountInventory(el, asset, signal) {
       if (file.size > 4*1024*1024) throw new Error("Choose a JSON or XML file up to 4 MiB.");
       const xml = file.name.toLowerCase().endsWith(".xml");
       const text = await file.text();
-      const arf=xml && text.includes("asset-reporting-format/1.1");
-      const kind=arf ? (source.value==="oval"?"oval":"xccdf") : xml && text.includes("oval-results-5")?"oval":"xccdf";
-      await request(path+(xml ? "/"+kind : ""), {method:"POST", body:xml ? {xml:text} : JSON.parse(text), signal});
-      source.value = xml ? kind : "management";
+      const receipt=find("[data-receipt]");
+      receipt.replaceChildren();
+      const result=await request(path+(xml ? "/scap" : ""), {method:"POST", body:xml ? {xml:text} : JSON.parse(text), signal});
+      source.value = xml ? Object.keys(result.sources)[0] : "management";
+      if(xml) for(const [kind,stats] of Object.entries(result.sources)){
+        const button=document.createElement("button");
+        button.className="btn btn-subtle btn-sm";
+        button.textContent=kind.toUpperCase()+" · "+stats.matched+" matched · "+stats.unmapped+" outside profile";
+        button.onclick=()=>{source.value=kind;source.onchange();};
+        receipt.append(button);
+      }
       source.onchange();
     } catch (err) { error.textContent = err.message; }
   };

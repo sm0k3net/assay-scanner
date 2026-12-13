@@ -723,3 +723,16 @@ def test_findings_summary_and_service_previews(client):
     assert client.get("/api/findings", params=params).json()["total"] == 1
     csv = client.get("/api/findings/export", params=params).text
     assert "metric_high" in csv and "metric_critical" not in csv
+
+
+def test_due_windows_and_sort(client):
+    for label, delta in [("today", 0), ("week", 6), ("later", 7), ("unset", None)]:
+        due = "" if delta is None else (datetime.now(timezone.utc) + timedelta(days=delta)).date().isoformat()
+        _finding("due_" + label, VS1, VP, host="app.example.com", fingerprint="due_" + label,
+                 tool="due-test", due_date=due)
+    params = {"project_id": VP, "tool": "due-test", "sort": "deadline", "order": "asc"}
+    result = client.get("/api/findings", params=params).json()
+    assert [r["id"] for r in result["items"]] == ["due_today", "due_week", "due_later", "due_unset"]
+    for key, expected in {"week": 2, "later": 1, "unset": 1}.items():
+        assert result["summary"][key] == expected
+        assert client.get("/api/findings", params=dict(params, deadline=key)).json()["total"] == expected

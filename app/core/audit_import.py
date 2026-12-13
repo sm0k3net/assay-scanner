@@ -49,8 +49,8 @@ def report_content(root, tags):
     return matches[0]
 
 
-def ingest(asset, xml):
-    root = report_content(parse(xml), {NS + "Benchmark", NS + "TestResult"})
+def _xccdf(asset, xml, root, review):
+    root = report_content(root, {NS + "Benchmark", NS + "TestResult"})
     if root.tag == NS + "Benchmark":
         test = one(root, "TestResult")
         benchmark = root.get("id")
@@ -72,7 +72,6 @@ def ingest(asset, xml):
     if canonical(target) != canonical(asset["host"]):
         raise ValueError("Target does not match asset")
     profile = one(test, "profile").get("idref")
-    review = Review(asset["project_id"])
     matches = [
         p
         for p in review.profiles.values()
@@ -124,12 +123,12 @@ def ingest(asset, xml):
         )
     if not checks:
         raise ValueError("No rules match the selected profile")
-    return save(
+    return prepare(
         asset, p, checks, test.get("end-time"), digest, len(seen - known), "xccdf"
     )
 
 
-def save(asset, p, checks, stamp, digest, unmapped, source):
+def prepare(asset, p, checks, stamp, digest, unmapped, source):
     try:
         snap = Snapshot(
             host=asset["host"],
@@ -150,20 +149,15 @@ def save(asset, p, checks, stamp, digest, unmapped, source):
         )
     except ValidationError as exc:
         raise ValueError("Invalid audit metadata or end time") from exc
-    with db.get_conn() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row_id = store_snapshot(conn, asset, snap, source=source)
-    return {
-        "id": row_id,
-        "matched": len(checks),
-        "unmapped": unmapped,
-        "digest": digest,
-    }
+    return (
+        source,
+        snap,
+        {"matched": len(checks), "unmapped": unmapped, "digest": digest},
+    )
 
 
-def ingest_oval(asset, xml):
-    """Only consume embedded compliance results, never evaluate XML instructions."""
-    root = report_content(parse(xml), {OVAL + "oval_results"})
+def _oval(asset, xml, root, review):
+    root = report_content(root, {OVAL + "oval_results"})
     r = OVAL
     d = "{http://oval.mitre.org/XMLSchema/oval-definitions-5}"
     s = "{http://oval.mitre.org/XMLSchema/oval-system-characteristics-5}"
@@ -228,7 +222,7 @@ def ingest_oval(asset, xml):
         values[key] = outcome
     matches = [
         p
-        for p in Review(asset["project_id"]).profiles.values()
+        for p in review.profiles.values()
         if all(rule.oval_version for rule in p.rules)
         and any(rule.rule in values for rule in p.rules)
     ]
@@ -253,4 +247,50 @@ def ingest_oval(asset, xml):
                 evidence=f"OVAL v{versions[key]} {outcome} · SHA-256 {digest}",
             )
         )
-    return save(asset, p, checks, stamp, digest, len(values) - len(checks), "oval")
+    return prepare(asset, p, checks, stamp, digest, len(values) - len(checks), "oval")
+
+
+def ingest_scap(asset, xml, only=None):
+    """Prepare every requested result before writing any of the collection."""
+    root = parse(xml)
+    review = Review(asset["project_id"])
+    tags = {root.tag}
+    if root.tag == ARF + "asset-report-collection":
+        tags = {
+            n.tag
+            for n in root.findall(
+                ARF + "reports/" + ARF + "report/" + ARF + "content/*"
+            )
+        }
+    parts = []
+    if only == "xccdf" or (
+        only is None and tags & {NS + "TestResult", NS + "Benchmark"}
+    ):
+        parts.append(_xccdf(asset, xml, root, review))
+    if only == "oval" or (only is None and OVAL + "oval_results" in tags):
+        parts.append(_oval(asset, xml, root, review))
+    if not parts:
+        raise ValueError("No supported XCCDF or OVAL result")
+    if len({(s.platform, s.product.casefold(), s.release) for _, s, _ in parts}) != 1:
+        raise ValueError("The result profiles disagree on the host platform or release")
+    sources = {}
+    with db.get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute(
+            "SELECT digest FROM inventory_policies WHERE project_id=? AND kind='review'",
+            (asset["project_id"],),
+        ).fetchone()
+        if not current or current["digest"] != review.digest:
+            raise ValueError("Project policy changed during import")
+        for kind, snapshot, receipt in parts:
+            row_id = store_snapshot(conn, asset, snapshot, source=kind)
+            sources[kind] = dict(receipt, id=row_id)
+    return {"sources": sources}
+
+
+def ingest(asset, xml):
+    return ingest_scap(asset, xml, "xccdf")["sources"]["xccdf"]
+
+
+def ingest_oval(asset, xml):
+    return ingest_scap(asset, xml, "oval")["sources"]["oval"]

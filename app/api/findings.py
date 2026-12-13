@@ -96,6 +96,10 @@ def _conditions(project_id: str | None, scan_id: str | None, severity: str | Non
         conditions.append(("project", "f.project_id = ?", [project_id]))
     if deadline == "overdue":
         conditions.append(("deadline", "date(f.due_date) < date('now')", []))
+    elif deadline == "week":
+        conditions.append(("deadline", "date(f.due_date) BETWEEN date('now') AND date('now','+6 days')", []))
+    elif deadline == "later":
+        conditions.append(("deadline", "date(f.due_date) > date('now','+6 days')", []))
     elif deadline == "unset":
         conditions.append(("deadline", "date(f.due_date) IS NULL", []))
     if asset_id:
@@ -172,6 +176,8 @@ def _conditions(project_id: str | None, scan_id: str | None, severity: str | Non
 
 def _order_clause(sort: str | None, order: str | None) -> str:
     direction = "ASC" if str(order or "desc").lower() == "asc" else "DESC"
+    if sort == "deadline":
+        return f"date(f.due_date) IS NULL, date(f.due_date) {direction}, {SEVERITY_RANK_SQL} DESC, f.id"
     if sort == "cvss":
         # NULL CVSS always sorts last, then the requested direction, then stable ids.
         return f"f.cvss IS NULL ASC, f.cvss {direction}, f.created_at DESC, f.id ASC"
@@ -300,8 +306,11 @@ def list_findings(project_id: str | None = None, scan_id: str | None = None, ass
         count(CASE WHEN f.kev=1 THEN 1 END) AS exploited,
         count(CASE WHEN coalesce(f.owner,'')='' THEN 1 END) AS unassigned,
         count(CASE WHEN date(f.due_date)<date('now') THEN 1 END) AS overdue,
+        count(CASE WHEN date(f.due_date) BETWEEN date('now') AND date('now','+6 days') THEN 1 END) AS week,
+        count(CASE WHEN date(f.due_date) > date('now','+6 days') THEN 1 END) AS later,
+        count(CASE WHEN date(f.due_date) IS NULL THEN 1 END) AS unset,
         count(DISTINCT lower(nullif(f.host,''))) AS hosts,
-        min(nullif(f.created_at,'')) AS oldest
+        min(coalesce(nullif(f.first_seen,''),nullif(f.created_at,''))) AS oldest
         FROM findings f {clause}""", params)
     total = summary["total"]
     items = _select(conditions, sort, order, limit, offset)

@@ -13,7 +13,7 @@ import {
 const LIMIT = 25;
 const TOOL_OPTIONS = ["nmap", "subfinder", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap", "sqlmap", "hydra", "ssh_inventory"];
 const DATE_OPTIONS = [["", "Any time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last 365 days"]];
-const SORT_OPTIONS = [["severity", "Severity"], ["risk", "Risk score"], ["cvss", "CVSS"], ["created", "Newest"], ["name", "Name"]];
+const SORT_OPTIONS = [["severity", "Severity"], ["risk", "Risk score"], ["cvss", "CVSS"], ["deadline","Due date"], ["created", "Newest"], ["name", "Name"]];
 const BULK_STATUSES = ["open", "triaged", "assigned", "accepted_risk", "mitigated", "verified_fixed", "false_positive"];
 
 function normalizeFinding(raw) {
@@ -51,7 +51,7 @@ function dateFrom(days) {
 }
 
 const extra = {
-  deadline: ["Due date", [["overdue","Past due"],["unset","No valid date"]]],
+  deadline: ["Due date", [["overdue","Past due"],["week","Next 7 days"],["later","Later"],["unset","No valid date"]]],
   validation: ["Validation", [["validated","Validated"],["correlated","Correlated"],["observed","Observed"],["not_applicable","Not applicable"]]],
   min_cvss: ["CVSS", [["4","4+"],["7","7+"],["9","9+"]]],
   min_epss: ["EPSS", [["0.01","1%+"],["0.1","10%+"],["0.5","50%+"],["0.9","90%+"]]],
@@ -238,7 +238,8 @@ function rowHtml(f) {
     <td data-label="Status"><select class="status-select" data-status="${esc(f.id)}" aria-label="Triage status for ${esc(f.name)}">
       ${BULK_STATUSES.map((s) => `<option value="${s}" ${s === f.status ? "selected" : ""}>${esc(STATUS_LABEL[s] || s)}</option>`).join("")}
     </select></td>
-    <td data-label="Age" class="muted nowrap">${timeAgo(f.first_seen || f.created_at)}</td>
+    <td data-label="Age" class="muted nowrap">${timeAgo(f.first_seen || f.created_at)}
+      <div class="cell-sub ${f.due_date && f.due_date<new Date().toISOString().slice(0,10)?"due-late":""}">${f.due_date?"Due "+esc(f.due_date):"No deadline"}</div></td>
   </tr><tr class="expand-row" data-detail="${esc(f.id)}" hidden><td colspan="10" class="stack-skip">${detailPanel(f)}</td></tr>`;
 }
 
@@ -290,6 +291,7 @@ export async function findingsView(ctx) {
   </div>
 
   <section id="f-overview" aria-label="Finding overview" aria-live="polite"></section>
+  <div id="f-dates" hidden></div>
   <div class="review-shortcuts" role="group" aria-label="Finding presets">
     ${Object.keys(presets).map(label=>`<button type="button" data-view="${label}">${label}</button>`).join("")}
     <button type="button" id="f-pin">${icon("bookmark")}Save view</button>
@@ -413,6 +415,18 @@ export async function findingsView(ctx) {
     ["unassigned","Unassigned","owner","unassigned"]
   ];
   function overviewCards(data) {
+    const dates=outlet.querySelector("#f-dates");
+    dates.hidden=state.status!=="open";
+    const buckets=extra.deadline[1];
+    dates.innerHTML=`<div class="date-bar" aria-hidden="true">${buckets.map(([key])=>`<i data-bucket="${key}" style="flex:${Number(data[key])}"></i>`).join("")}</div>
+      <div class="row wrap"><strong>Remediation deadlines</strong>${buckets.map(([key,label])=>`<button type="button" data-bucket="${key}" aria-pressed="${state.deadline===key}" ${!data[key]&&key!==state.deadline?"disabled":""}>${label} <b>${fmtNumber(data[key])}</b></button>`).join("")}
+      <span class="spacer"></span><button type="button" data-order>Earliest due first</button></div>`;
+    dates.onclick=e=>{
+      const btn=e.target.closest("button");
+      if(!btn) return;
+      if(btn.hasAttribute("data-order")) setView({sort:"deadline",order:"asc"});
+      else setView({deadline:state.deadline===btn.dataset.bucket?"":btn.dataset.bucket});
+    };
     const headline=state.status==="open"?"Open findings":"Matching findings";
     overview.innerHTML=`<div class="finding-total"><span>${headline}</span>
       <strong>${fmtNumber(data.total)}</strong>
@@ -576,17 +590,17 @@ export async function findingsView(ctx) {
     </div>`;
   }
 
-  function renderTable({ append = false } = {}) {
+  function renderTable({ append = false, incoming = items } = {}) {
     if (state.group) { renderGroups(); return; }
     if (!append) tableEl.innerHTML = tableShell();
     const tbody = tableEl.querySelector("#f-rows");
     if (!tbody) return;
-    const html = items.map(rowHtml).join("");
+    const html = incoming.map(rowHtml).join("");
     if (append) tbody.insertAdjacentHTML("beforeend", html);
     else tbody.innerHTML = html;
 
     if (!items.length) {
-      const filtered = state.q || state.project || state.severity.length || state.status !== "open" || state.tool
+      const filtered = state.asset || state.scan || advanced.some(k=>state[k]) || state.q || state.project || state.severity.length || state.status !== "open" || state.tool
         || state.confidence.length || state.kev || state.eol || state.owner || state.date;
       tbody.innerHTML = `<tr><td colspan="10">${emptyState({
         title: filtered ? "No findings match these filters" : "No open findings",
@@ -644,8 +658,9 @@ export async function findingsView(ctx) {
         if (nameCell) nameCell.innerHTML = `${esc(merged.name)}`;
       }
       toast("Finding triage updated", "success", { timeout: 2600 });
-      if (state.status !== "all" && merged.status !== state.status) {
-        setTimeout(load, 300);
+      if (["status","owner","due_date","confidence"].some(key=>key in payload)) {
+        state.offset=0;
+        await load();
       }
     } catch (error) {
       toast(error.status === 404 || error.status === 405 ? "Triage is not available on this build." : error.message, "error");
@@ -680,7 +695,7 @@ export async function findingsView(ctx) {
         for (const owner of Object.keys(facets.owner)) if (owner) ownerMap.set(owner, true);
       }
       owners = [...ownerMap.keys()];
-      renderTable({ append });
+      renderTable({ append, incoming });
       refreshOwnerOptions();
       ownerSelect.value = state.owner;
       updateFacetCounts();
@@ -688,6 +703,7 @@ export async function findingsView(ctx) {
     } catch (error) {
       if (error?.name === "AbortError") return;
       overview.replaceChildren();
+      outlet.querySelector("#f-dates").hidden=true;
       tableEl.innerHTML = errorCard(error.message, { title: "Findings could not load" });
       tableEl.querySelector("[data-retry]")?.addEventListener("click", () => load());
       countEl.textContent = "—";

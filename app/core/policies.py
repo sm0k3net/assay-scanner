@@ -172,6 +172,9 @@ class HostProfile(Profile):
                 (package.name.casefold(), package.architecture.casefold()), []
             ).append(package)
         facts = {(f.service, f.name): f for f in snapshot.settings}
+        used = set()
+        examined = set()
+        versioned = set()
         checks = []
         for r in self.rules:
             actual = None
@@ -184,6 +187,10 @@ class HostProfile(Profile):
                     ),
                     [],
                 )
+                if r.kind == "package_present" or len(found) == 1:
+                    examined.update((item.name, item.architecture) for item in found)
+                if r.kind == "package_version" and len(found) == 1:
+                    versioned.add((found[0].name, found[0].architecture))
                 if r.kind == "package_present" and (found or snapshot.complete):
                     actual = bool(found)
                     evidence = (
@@ -208,6 +215,7 @@ class HostProfile(Profile):
                 )
                 if fact:
                     actual, evidence = fact.value, fact.evidence
+                    used.add((fact.service, fact.name))
             checks.append(
                 Check(rule=r.rule, title=r.title, actual=actual, evidence=evidence)
             )
@@ -220,7 +228,20 @@ class HostProfile(Profile):
                 checks=checks,
             )
         )
+        result["coverage"] = {
+            "packages": len(snapshot.packages),
+            "matched_packages": len(examined),
+            "version_checks": len(versioned),
+            "settings": len(facts),
+            "matched_settings": len(used),
+            "unmapped_settings": [
+                dict(service=svc, name=name)
+                for svc, name in facts
+                if (svc, name) not in used
+            ],
+        }
         for rule, check in zip(self.rules, result["checks"]):
+            check["kind"] = rule.kind
             check["subject"] = " · ".join(
                 x
                 for x in [
@@ -349,6 +370,34 @@ class Review:
             )
             if profile:
                 data["configuration"] = profile.evaluate(snap)
+                outcomes_by_rule = {
+                    check["rule"]: check["result"]
+                    for check in data["configuration"]["checks"]
+                }
+                by_name = {}
+                for rule in profile.rules:
+                    if rule.kind.startswith("package"):
+                        by_name.setdefault(rule.name.casefold(), []).append(rule)
+                for pkg in data["packages"]:
+                    matched = [
+                        r
+                        for r in by_name.get(pkg["name"].casefold(), [])
+                        if not r.architecture
+                        or r.architecture.casefold() == pkg["architecture"].casefold()
+                    ]
+                    versions = [r for r in matched if r.kind == "package_version"]
+                    pkg["policy"] = "unmapped"
+                    if matched:
+                        pkg["policy"] = "presence only"
+                    if versions:
+                        outcomes = {outcomes_by_rule[v.rule] for v in versions}
+                        pkg["policy"] = (
+                            "version mismatch"
+                            if "fail" in outcomes
+                            else "ambiguous"
+                            if "unknown" in outcomes
+                            else "version matched"
+                        )
         b = snap.baseline
         if b:
             p = self.profiles.get(

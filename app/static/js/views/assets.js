@@ -65,20 +65,22 @@ function osLine(asset) {
 }
 
 const systems = {
+  ubuntu: '<circle cx="12.5" cy="12.5" r="12" fill="#e95420"/><g fill="white" stroke="#e95420"><circle cx="12.5" cy="12.5" r="6.5" fill="none" stroke="white" stroke-width="3"/><circle cx="4.8" cy="12.5" r="2.6"/><circle cx="16.5" cy="5.9" r="2.6"/><circle cx="16.5" cy="19.1" r="2.6"/><path d="M12 12.5h10M12 12.5L8 5m4 7.5L8 20"/></g>',
+  unix: '<rect x="1" y="3" width="23" height="19" rx="4" fill="#24576a"/><path d="M6 8l5 4-5 4m6 0h7" stroke="white" stroke-width="2" fill="none"/>',
   windows: '<path fill="#0878d1" d="M2 5l9-1.4V12H2zm10.5-1.6L23 2v10H12.5zM2 13.5h9V22l-9-1.4zm10.5 0H23V24l-10.5-1.7z"/>',
   linux: '<path fill="#18263b" d="M6 10C6 5 7 1 12 1s6 4 6 9c0 3 5 6 4 10-2 4-18 4-20 0-1-4 4-7 4-10Z"/><ellipse cx="12" cy="15" rx="6" ry="7" fill="white"/><g fill="white"><ellipse cx="10" cy="7" rx="1.6" ry="2.4"/><ellipse cx="14" cy="7" rx="1.6" ry="2.4"/></g><circle cx="10" cy="7" r=".8"/><circle cx="14" cy="7" r=".8"/><path fill="#edaa08" d="M8 9l4-2 4 2-4 3zM1 22l4-4 5 5-7 1zm22 0-4-4-5 5 7 1z"/>',
   macos: '<path fill="#334155" d="M16 5c-2 1-3 1-4 1 0-3 2-5 5-6 0 2 0 3-1 5Zm5 4c-4 3-3 7 1 9-2 5-4 7-7 5-2-1-3-1-6 0C5 25 1 15 3 10c2-4 5-5 9-3 3 0 5-3 9 2Z"/>'
 };
 function glyph(asset) {
-  const family=asset.os_family;
+  const family=/\bubuntu\b/i.test(asset.os_name)&&asset.os_family==="linux"?"ubuntu":asset.os_family;
   const art=Object.hasOwn(systems,family)?systems[family]:null;
   return `<span class="asset-glyph ${art?family:"network"}" aria-hidden="true">${art?`<svg viewBox="0 0 25 25">${art}</svg>`:icon(family==="network"?"globe":"server")}</span>`;
 }
 function endpoints(asset) {
   const rows=asset.service_preview||[];
   if(!rows.length) return asset.service_count?fmtNumber(asset.service_count)+" recorded":"No records";
-  return `<div class="asset-ports">${rows.map(s=>`<span title="${esc([s.product,s.version,s.source||s.state].filter(Boolean).join(" · "))}"><b>${esc(String(s.port??"—"))}/${esc(s.protocol||"tcp")}</b> ${esc(s.service||s.product||"Unknown")}</span>`).join("")}
-    ${asset.service_count>rows.length?`<small>+${asset.service_count-rows.length} more</small>`:""}</div>`;
+  return `<div class="asset-ports">${rows.map(s=>`<span title="${esc([s.product,s.version,s.source||s.state].filter(Boolean).join(" · "))}"><b>${esc(String(s.port??"—"))}/${esc(s.protocol||"tcp")}</b> ${esc(s.service||s.product||"Unknown")}${s.version?`<small> ${esc(s.version)}</small>`:""}</span>`).join("")}
+    <button type="button" data-services="${esc(asset.id)}" aria-expanded="false" class="btn btn-ghost btn-sm">View all ${asset.service_count} ${asset.service_count===1?"service":"services"}</button></div>`;
 }
 
 function ownerCell(owner) {
@@ -111,7 +113,7 @@ export async function assetsView(ctx) {
     os: ctx.query.get("os") || "",
     criticality: ctx.query.get("criticality") || "",
     exposure: ctx.query.get("exposure") || "",
-    offset: 0,
+    offset: Math.max(0,Math.min(10000000,parseInt(ctx.query.get("offset"),10)||0)),
     limit: 100,
   };
   ctx.setTitle("Assets");
@@ -148,7 +150,7 @@ export async function assetsView(ctx) {
   <div class="filters" role="search">
     <div class="filter-search">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
-      <input id="a-q" type="search" placeholder="Search host, IP, OS or CVE…" value="${esc(state.q)}" autocomplete="off" aria-label="Search assets">
+      <input id="a-q" type="search" placeholder="Search host, IP, OS or owner…" value="${esc(state.q)}" autocomplete="off" aria-label="Search assets">
     </div>
     <select class="select" id="a-project" aria-label="Project">
       <option value="">All projects</option>
@@ -188,8 +190,10 @@ export async function assetsView(ctx) {
     return projects.find((p) => p.id === id)?.name || id;
   }
 
-  function persist() {
+  function persist(page=0) {
+    state.offset=page;
     writeQuery({
+      offset:state.offset||null,
       q: state.q.trim() || null,
       project: state.project || null,
       os: state.os || null,
@@ -268,8 +272,10 @@ export async function assetsView(ctx) {
           }).join("")}</tbody>
         </table>
       </div>
-      <div class="card-foot">
-        <span class="muted small">${fmtNumber(items.length)} of ${fmtNumber(total)} assets</span>
+      <div class="card-foot row wrap">
+        <button id="a-prev" class="btn btn-subtle btn-sm" ${state.offset?"":"disabled"}>Previous</button>
+        <span class="muted small">${fmtNumber(state.offset+1)}–${fmtNumber(state.offset+items.length)} of ${fmtNumber(total)} assets</span>
+        <button id="a-next" class="btn btn-subtle btn-sm" ${state.offset+items.length<total?"":"disabled"}>Next</button>
         <span class="muted small">Risk = critical×10 + high×5 + medium×2 + low</span>
       </div>
     </div>`;
@@ -279,6 +285,51 @@ export async function assetsView(ctx) {
         if (event.target.closest("a, button")) return;
         ctx.navigate(row.dataset.href.replace(/^#/, ""));
       });
+    });
+    for (const [id,step] of [["prev",-1],["next",1]]) {
+      tableEl.querySelector("#a-"+id).onclick=()=>{
+        persist(Math.max(0,state.offset+step*state.limit));
+        load();
+      };
+    }
+    tableEl.querySelectorAll("[data-services]").forEach(button=>{
+      const title=button.textContent;
+      let detail;
+      button.onclick=async()=>{
+        if(detail){
+          detail.remove(); detail=null;
+          button.textContent=title;
+          button.setAttribute("aria-expanded","false");
+          return;
+        }
+        const row=button.closest("tr");
+        const panel=document.createElement("tr");
+        detail=panel;
+        const cell=panel.insertCell();
+        cell.colSpan=row.cells.length;
+        cell.className="stack-skip stack-block";
+        cell.textContent="Loading services…";
+        row.after(panel);
+        button.textContent="Hide services";
+        button.setAttribute("aria-expanded","true");
+        try {
+          const asset=normalizeAsset(await api.asset(button.dataset.services,{signal:ctx.signal}));
+          if(!panel.isConnected) return;
+          cell.innerHTML=`<section class="endpoint-panel">
+            <div class="row wrap"><b>${esc(asset.host)}</b> ${glyph(asset)} ${esc(osLine(asset).label)}
+              <input class="input" type="search" aria-label="Filter recorded services" placeholder="Port, protocol, product or version">
+              <span role="status"></span><a href="#/assets/${encodeURIComponent(asset.id)}">Open asset</a></div>
+            <div class="table-wrap"><table class="data"><thead><tr><th>Port</th><th>Service</th><th>Product / version</th><th>CPE</th><th>First seen</th></tr></thead><tbody></tbody></table></div></section>`;
+          const field=cell.querySelector("input");
+          field.oninput=()=>{
+            const q=field.value.trim().toLowerCase();
+            const rows=asset.services.filter(s=>[s.port+"/"+s.protocol,s.service,s.product,s.version,s.source].join(" ").toLowerCase().includes(q));
+            cell.querySelector("[role=status]").textContent=rows.length+" of "+asset.services.length;
+            cell.querySelector("tbody").innerHTML=rows.length?serviceRows(rows):'<tr><td colspan="5">No matching services</td></tr>';
+          };
+          field.oninput();
+        } catch(error){cell.textContent=error.message;}
+      };
     });
     tableEl.querySelectorAll("[data-inspect]").forEach((btn) => {
       btn.addEventListener("click", () => openAssetDrawer(btn.dataset.inspect, ctx));
@@ -304,6 +355,7 @@ export async function assetsView(ctx) {
       }, { signal: controller.signal });
       items = (data?.items || []).map(normalizeAsset);
       total = Number(data?.total ?? items.length);
+      if(!items.length && state.offset){persist();return load();}
       facets = data?.facets && typeof data.facets === "object" ? data.facets : computedFacets(items);
       const projectFilter = state.project;
       if (projectFilter) items = items.filter((asset) => !asset.project_id || asset.project_id === projectFilter);
