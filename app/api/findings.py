@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 from ..core.csvsafe import safe_row
 import io
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Response
@@ -37,8 +38,31 @@ EXPORT_COLUMNS = [
     "first_seen", "last_seen", "scan_count",
 ]
 
-_LIKE_FIELDS = ("f.name LIKE ? OR f.host LIKE ? OR f.target LIKE ? OR f.description LIKE ? "
-                "OR f.cve LIKE ? OR f.template_id LIKE ?")
+SEARCH_COLUMNS = ("name", "host", "target", "description", "cve", "template_id",
+                  "service", "tool", "owner", "cwe", "port", "fixed_version", "id")
+SEARCH_FIELDS = {key: key for key in SEARCH_COLUMNS}
+SEARCH_FIELDS["asset"] = "host"
+
+
+def _search(query):
+    """AND across terms, OR across fields. User input never becomes a SQL identifier."""
+    if len(query) > 512:
+        raise HTTPException(422, "Use up to 512 characters")
+    tokens = re.findall(r'(?:[^"\s]*"[^"]*"|[^\s]+)', query)
+    if len(tokens) > 16:
+        raise HTTPException(422, "Use up to 16 terms and 512 characters")
+    for token in tokens:
+        prefix, sep, rest = token.partition(":")
+        column = SEARCH_FIELDS.get(prefix.lower()) if sep and rest else None
+        value = (rest if column else token).strip('"')
+        if not value:
+            continue
+        fields = [column] if column else SEARCH_COLUMNS
+        if column == "port":
+            yield ("q", "CAST(f.port AS TEXT) = ?", [value])
+        else:
+            clause = " OR ".join(f"instr(lower(f.{key}),lower(?)) > 0" for key in fields)
+            yield ("q", f"({clause})", [value] * len(fields))
 
 
 def _csv_float(value, digits: int = 1) -> str:
@@ -66,7 +90,7 @@ def _conditions(project_id: str | None, scan_id: str | None, severity: str | Non
                 kev: str | None = None, eol: str | None = None,
                 owner: str | None = None, patch_status: str | None = None,
                 min_cvss: str | None = None,
-                min_epss: str | None = None) -> list[tuple[str, str, list]]:
+                min_epss: str | None = None, validation: str | None = None) -> list[tuple[str, str, list]]:
     conditions: list[tuple[str, str, list]] = []
     if project_id:
         conditions.append(("project", "f.project_id = ?", [project_id]))
@@ -78,7 +102,9 @@ def _conditions(project_id: str | None, scan_id: str | None, severity: str | Non
         conditions.append(("severity",
                            f"f.severity IN ({','.join('?' for _ in severities)})",
                            severities))
-    if status and status != "all":
+    if status == "reported":
+        conditions.append(("status", "COALESCE(f.status,'') != 'false_positive'", []))
+    elif status and status != "all":
         wanted: list[str] = []
         for value in db.parse_csv(status):
             canonical = db.normalize_status(value, default="")
@@ -101,8 +127,9 @@ def _conditions(project_id: str | None, scan_id: str | None, severity: str | Non
                            f"f.confidence IN ({','.join('?' for _ in confidences)})",
                            confidences))
     if q:
-        like = f"%{q}%"
-        conditions.append(("q", f"({_LIKE_FIELDS})", [like] * 6))
+        conditions.extend(_search(q))
+    if validation:
+        conditions.append(("validation", "COALESCE(NULLIF(f.validation_status,''),'observed')=?", [validation]))
     low = db.iso_bound(date_from)
     high = db.iso_bound(date_to, end=True)
     if low:
@@ -205,8 +232,12 @@ def _flag_facet(conditions: list[tuple[str, str, list]], column: str, key: str) 
 
 
 def _facets(conditions: list[tuple[str, str, list]]) -> dict:
+    clause, params = db.build_where(conditions, exclude="owner")
+    owners = db.query(f"SELECT f.owner AS k, COUNT(*) AS c FROM findings f {clause} "
+                      "GROUP BY f.owner ORDER BY c DESC", params)
     lifecycle = _lifecycle_facet(conditions)
     return {
+        "owner": {r["k"]: r["c"] for r in owners if r["k"]},
         "severity": _severity_facet(conditions),
         "status": dict(lifecycle),
         "lifecycle": lifecycle,
@@ -247,13 +278,13 @@ def list_findings(project_id: str | None = None, scan_id: str | None = None,
                   date_to: str | None = None, kev: str | None = None,
                   eol: str | None = None, owner: str | None = None,
                   patch_status: str | None = None, min_cvss: str | None = None,
-                  min_epss: str | None = None, sort: str | None = "severity",
+                  min_epss: str | None = None, validation: str | None = None, sort: str | None = "severity",
                   order: str | None = "desc", limit: int = 50, offset: int = 0):
     limit = max(1, min(500, int(limit or 50)))
     offset = max(0, int(offset or 0))
     conditions = _conditions(project_id, scan_id, severity, status, tool, confidence,
                              q, date_from, date_to, kev, eol, owner, patch_status,
-                             min_cvss, min_epss)
+                             min_cvss, min_epss, validation)
     clause, params = db.build_where(conditions)
     total_row = db.query_one(f"SELECT COUNT(*) AS c FROM findings f {clause}", params)
     total = int(total_row["c"]) if total_row else 0
@@ -291,11 +322,11 @@ def export_findings(project_id: str | None = None, scan_id: str | None = None,
                     date_to: str | None = None, kev: str | None = None,
                     eol: str | None = None, owner: str | None = None,
                     patch_status: str | None = None, min_cvss: str | None = None,
-                    min_epss: str | None = None, sort: str | None = "severity",
+                    min_epss: str | None = None, validation: str | None = None, sort: str | None = "severity",
                     order: str | None = "desc"):
     conditions = _conditions(project_id, scan_id, severity, status, tool, confidence,
                              q, date_from, date_to, kev, eol, owner, patch_status,
-                             min_cvss, min_epss)
+                             min_cvss, min_epss, validation)
     items = _select(conditions, sort, order)
     buffer = io.StringIO()
     writer = csv.writer(buffer, quoting=csv.QUOTE_ALL, lineterminator="\r\n")

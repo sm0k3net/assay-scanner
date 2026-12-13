@@ -618,17 +618,41 @@ def _scan_facets(conditions: list[tuple[str, str, list]]) -> dict:
 def query_scans(project_id: str | None = None, status: str | None = None,
                 profile: str | None = None, q: str | None = None,
                 date_from: str | None = None, date_to: str | None = None,
-                limit: int = 100, offset: int = 0) -> dict:
+                limit: int = 100, offset: int = 0, activity: bool = False,
+                day: str | None = None) -> dict:
     """Paginated scan explorer with filter-aware facets."""
     limit = max(1, min(500, int(limit or 100)))
     offset = max(0, int(offset or 0))
     conditions = _scan_conditions(project_id, status, profile, q, date_from, date_to)
+    extra = {}
+    if activity:
+        # Keep the trend visible during day drill-down. Never derive counts from one page.
+        clause, params = db.build_where(conditions)
+        daily = db.query(f"""SELECT substr(s.created_at,1,10) AS date, s.status, COUNT(*) AS runs
+            FROM scans s JOIN projects p ON p.id=s.project_id {clause}
+            GROUP BY date,s.status ORDER BY date""", params)
+        trend = {}
+        for row in daily:
+            point = trend.setdefault(row["date"], {"date": row["date"], "total": 0})
+            point["total"] += row["runs"]
+            if row["status"] in SCAN_STATUSES:
+                point[row["status"]] = row["runs"]
+        extra["activity"] = list(trend.values())
+    if day:
+        conditions.append(("day", "substr(s.created_at,1,10)=?", [day]))
     clause, params = db.build_where(conditions)
+    if activity:
+        extra["summary"] = db.query_one(f"""SELECT
+            AVG(CASE WHEN s.status='completed' AND s.finished_at>=s.started_at
+                THEN (julianday(s.finished_at)-julianday(s.started_at))*86400 END) AS duration,
+            SUM((SELECT COUNT(*) FROM findings f WHERE f.scan_id=s.id AND
+                COALESCE(f.status,'')!='false_positive')) AS findings
+            FROM scans s JOIN projects p ON p.id=s.project_id {clause}""", params)
     total_row = db.query_one(f"SELECT COUNT(*) AS c FROM scans s "
                              f"JOIN projects p ON p.id = s.project_id {clause}", params)
     total = int(total_row["c"]) if total_row else 0
     return {"items": _scan_rows(conditions, limit, offset), "total": total,
-            "limit": limit, "offset": offset, "facets": _scan_facets(conditions)}
+            "limit": limit, "offset": offset, "facets": _scan_facets(conditions), **extra}
 
 
 def list_scans(project_id: str | None = None, status: str | None = None,

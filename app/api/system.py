@@ -179,7 +179,7 @@ def dashboard(days: int = 30, project_id: str | None = None):
         bucket[sev] += count
         bucket["total"] += count
 
-    scan_trend = {day: {"date": day, "completed": 0, "failed": 0, "total": 0}
+    scan_trend = {day: {"date": day, **dict.fromkeys(scanning.SCAN_STATUSES, 0), "total": 0}
                   for day in days_list}
     for row in db.query(
             f"SELECT substr(created_at, 1, 10) AS day, status, COUNT(*) AS c FROM scans "
@@ -190,7 +190,7 @@ def dashboard(days: int = 30, project_id: str | None = None):
             continue
         count = int(row["c"])
         bucket["total"] += count
-        if row["status"] in {"completed", "failed"}:
+        if row["status"] in scanning.SCAN_STATUSES:
             bucket[row["status"]] += count
 
     assets: list[dict] = []
@@ -370,7 +370,8 @@ def dashboard(days: int = 30, project_id: str | None = None):
                  for row in db.query("SELECT tool, COUNT(*) AS c FROM findings "
                                      "WHERE tool != '' AND status != 'false_positive' "
                                      "GROUP BY tool ORDER BY c DESC LIMIT 8")]
-    active = db.query_one("SELECT COUNT(*) AS c FROM scans WHERE status IN ('queued','running')")
+    active = db.query_one("SELECT COUNT(*) AS c FROM scans WHERE status IN ('queued','running')" + scope,
+                          (project_id,) if project_id else ())
     return {
         "range_days": days, "project_id": project_id,
         "totals": {**totals, "projects": project_total, "targets": target_total},

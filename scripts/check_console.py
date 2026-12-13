@@ -31,6 +31,51 @@ def check_console(url, key):
         page.click("[data-outcome=partial]")
         page.wait_for_selector("#s-status")
         assert page.input_value("#s-status") == "partial"
+        page.wait_for_selector("#scan-activity .pulse-col:not(:disabled)")
+        page.locator("#scan-activity .pulse-col:not(:disabled)").last.click()
+        page.wait_for_selector('[data-remove-filter="day"]')
+        page.click('[data-remove-filter="day"]')
+        page.wait_for_selector('[data-remove-filter="day"]', state="detached")
+        page.goto(url + "/#/findings")
+        page.fill("#f-q", 'host:finance.example.test port:443 owner:"Web Team"')
+        page.wait_for_selector('[data-remove-filter="q"]')
+        page.click("#f-more")
+        page.select_option("#f-validation", "validated")
+        page.select_option("#f-min_cvss", "7")
+        page.wait_for_selector("#f-table tbody")
+        assert "min_cvss=7" in page.locator("#f-export").get_attribute("href")
+        page.click("#f-pin")
+        page.click("[data-view='Unassigned']")
+        page.click("#f-recall")
+        assert page.input_value("#f-min_cvss") == "7"
+        page.click("#f-forget")
+        page.goto(url + "/#/status")
+        page.fill("#tool-q", "no-such-demo-tool")
+        page.wait_for_selector("#tool-count")
+        assert page.inner_text("#tool-count") == "0 shown"
+        page.goto(url + "/#/settings")
+        page.select_option('[name="motion"]', "reduced")
+        page.select_option('[name="density"]', "compact")
+        page.click("#display-form .btn-primary")
+        assert page.locator("html").get_attribute("data-motion") == "reduced"
+        page.click("[data-section=runtime]")
+        page.wait_for_selector("#executor-mode")
+        page.click("[data-section=security]")
+        page.wait_for_selector('[data-settings=security]')
+        page.click("[data-section=integrations]")
+        page.wait_for_selector('[data-settings=integrations]')
+        page.set_viewport_size({"width":390,"height":800})
+        for path, selector in (("dashboard","#dash-activity"), ("scans","#s-foot"),
+                               ("findings","#f-table tbody"), ("settings","#display-form"),
+                               ("status","#tool-count")):
+            page.goto(url + "/#/" + path)
+            page.wait_for_selector(selector)
+            assert page.evaluate("document.body.scrollWidth") <= 390, path
+            if path in ("scans","findings"):
+                page.click("[data-filter-open]")
+                page.wait_for_selector(".filters.sheet-open")
+                page.click("[data-filter-done]")
+        page.set_viewport_size({"width":1280,"height":800})
         page.keyboard.press("Control+k")
         page.keyboard.type("sched")
         page.locator(".suggest-item").first.click()
@@ -87,6 +132,15 @@ if __name__ == "__main__":
             with sqlite3.connect(env["ASSAY_DB_PATH"]) as conn:
                 conn.execute("INSERT INTO projects(id,name) VALUES('demo','Inventory QA')")
                 conn.execute("INSERT INTO assets(id,project_id,host) VALUES('demoasset','demo','finance.example.test')")
+                for i in range(65):
+                    conn.execute("""INSERT INTO scans(id,name,project_id,profile,status,created_at)
+                                  VALUES(?,?,'demo','standard',?,strftime('%Y-%m-%dT%H:%M:%S+00:00','now',?))""",
+                                 (f"sample{i}",f"Inventory review {i}",("partial","completed","failed","completed")[i%4],
+                                  f"-{(i*i+3*i+i//3)%30} days"))
+                conn.execute("""INSERT INTO findings(id,project_id,scan_id,name,owner,severity,tool,
+                                host,port,validation_status,cvss,created_at)
+                                VALUES('demo-f','demo','sample0','Review example','Web Team','high','demo',
+                                'finance.example.test',443,'validated',8,datetime('now','-1 day'))""")
             check_console(url, key)
         finally:
             server.terminate()

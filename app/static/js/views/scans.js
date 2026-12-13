@@ -1,3 +1,5 @@
+import { activity } from "../activity.js";
+import { preferences } from "../preferences.js";
 /* Scans — list with filters and counters, plus scan detail with tabs, timeline, logs. */
 
 import { api, reportDownloadUrl } from "../api.js";
@@ -6,7 +8,7 @@ import {
   esc, icon, fmtNumber, fmtBytes, fmtDate, fmtDateTime, fmtDuration, timeAgo, severityChip,
   confidenceChip, statusBadge, profileChip, severityMini, emptyState, errorCard, skeletonTable,
   skeletonPage, toast, confirmDialog, openModal, openDrawer, debounce, writeQuery, filterChip,
-  progressBar, progressRow, copyText, SEVERITIES, CONFIDENCES, STATUS_LABEL, PROFILE_LABEL,
+  progressBar, progressRow, initFilterSheet, copyText, SEVERITIES, CONFIDENCES, STATUS_LABEL, PROFILE_LABEL,
   pctOf, severityLegend, donut, kindBadge, truncate, safeUrl, riskPill, kevBadge, eolBadge,
 } from "../ui.js";
 
@@ -22,40 +24,8 @@ const PHASE_LABEL = {
 function dateFrom(days) {
   if (!days) return "";
   const d = new Date();
-  d.setDate(d.getDate() - (Number(days) - 1));
+  d.setUTCDate(d.getUTCDate() - (Number(days) - 1));
   return d.toISOString().slice(0, 10);
-}
-
-function filterScans(all, state) {
-  const from = dateFrom(state.date);
-  return all.filter((scan) => {
-    if (state.project && scan.project_id !== state.project) return false;
-    if (state.status && scan.status !== state.status) return false;
-    if (state.profile && scan.profile !== state.profile) return false;
-    if (state.q) {
-      const hay = `${scan.name} ${scan.project_name} ${scan.id}`.toLowerCase();
-      if (!hay.includes(state.q.toLowerCase())) return false;
-    }
-    if (from && String(scan.created_at || "").slice(0, 10) < from) return false;
-    return true;
-  });
-}
-
-function countersFor(all, state) {
-  const rows = all.filter((scan) => {
-    if (state.project && scan.project_id !== state.project) return false;
-    if (state.profile && scan.profile !== state.profile) return false;
-    if (state.q) {
-      const hay = `${scan.name} ${scan.project_name} ${scan.id}`.toLowerCase();
-      if (!hay.includes(state.q.toLowerCase())) return false;
-    }
-    const from = dateFrom(state.date);
-    if (from && String(scan.created_at || "").slice(0, 10) < from) return false;
-    return true;
-  });
-  const counts = { "": rows.length };
-  for (const status of SCAN_STATUSES) counts[status] = rows.filter((s) => s.status === status).length;
-  return counts;
 }
 
 function scanRow(scan) {
@@ -97,6 +67,7 @@ function scanRow(scan) {
 export async function scansView(ctx) {
   const { outlet } = ctx;
   const state = {
+    day: /^\d{4}-\d{2}-\d{2}$/.test(ctx.query.get("day")) ? ctx.query.get("day") : "",
     q: ctx.query.get("q") || "",
     project: ctx.query.get("project") || "",
     status: SCAN_STATUSES.includes(ctx.query.get("status")) ? ctx.query.get("status") : "",
@@ -108,14 +79,11 @@ export async function scansView(ctx) {
   ctx.setCrumb([{ label: "Scans" }]);
 
   let projects = [];
-  let allScans = [];
+  let counts = {}, page = 0, offset = 0, total = 0, summary = {}, points = [];
+  const interval = Number(preferences().refresh);
   try {
-    const [projectsData, scansData] = await Promise.all([
-      store.load("projects:all", () => api.projects({ limit: 200 }, { signal: ctx.signal }), 30000),
-      store.load("scans:all", () => api.scans({ limit: 200 }, { signal: ctx.signal }), 15000),
-    ]);
+    const projectsData = await store.load("projects:all", () => api.projects({ limit: 200 }, { signal: ctx.signal }), 30000);
     projects = projectsData?.items || [];
-    allScans = scansData?.items || [];
   } catch (error) {
     if (error?.name === "AbortError") return;
     outlet.innerHTML = `<div class="page-head"><div><h1 class="page-title">Scans</h1></div></div>${errorCard(error.message, { title: "Scans could not load" })}`;
@@ -126,7 +94,7 @@ export async function scansView(ctx) {
   outlet.innerHTML = `<div class="page-head">
     <div>
       <h1 class="page-title">Scans</h1>
-      <p class="page-sub" id="scans-sub">Assessment runs across <strong>${fmtNumber(projects.length)}</strong> projects.</p>
+      <p class="page-sub" id="scans-sub">Assessment runs across <strong>${fmtNumber(projects.length)}</strong> ${projects.length===1?"project":"projects"}.</p>
     </div>
     <div class="page-actions">
       <button class="btn btn-ghost" type="button" id="scans-refresh">${icon("refresh")}Refresh</button>
@@ -167,6 +135,7 @@ export async function scansView(ctx) {
   <div class="filters-meta">
     <div class="filter-chips" id="s-chips"></div>
     <span class="result-count" id="s-count"></span>
+    <button class="btn btn-subtle btn-sm filter-toggle" type="button" data-filter-open aria-expanded="false" aria-label="Open scan filters"><span data-filter-label>Filters</span></button>
   </div>
 
   <div id="s-table">${skeletonTable(7)}</div>`;
@@ -177,6 +146,7 @@ export async function scansView(ctx) {
   const countersEl = outlet.querySelector("#scan-counters");
   const kpisEl = outlet.querySelector("#scan-kpis");
   const activityEl = outlet.querySelector("#scan-activity");
+  const cleanupSheet = initFilterSheet(outlet);
   let controller = null;
   let timer = null;
   let rows = [];
@@ -186,20 +156,17 @@ export async function scansView(ctx) {
   }
 
   function renderKpis() {
-    const total = allScans.length;
-    const running = allScans.filter((scan) => scan.status === "running").length;
-    const queued = allScans.filter((scan) => scan.status === "queued").length;
-    const completed = allScans.filter((scan) => scan.status === "completed").length;
-    const failed = allScans.filter((scan) => scan.status === "failed" || scan.status === "partial").length;
-    const findings = allScans.reduce((sum, scan) => sum + Object.values(scan.severity || {}).reduce((a, b) => a + Number(b || 0), 0), 0);
-    const finished = allScans.filter((scan) => scan.started_at && scan.finished_at);
-    const durations = finished.map((scan) => (new Date(scan.finished_at) - new Date(scan.started_at)) / 1000).filter((n) => n > 0);
-    const avg = durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : 0;
-    const success = completed + failed ? Math.round((completed / (completed + failed)) * 100) : 0;
+    const number = key => !state.status || state.status===key ? counts[key] || 0 : 0;
+    const running = number("running"), queued = number("queued"), completed = number("completed");
+    const failed = number("failed")+number("partial");
+    const findings = summary.findings || 0;
+    const avg = Math.round(summary.duration || 0);
+    const terminal = completed + failed + number("cancelled");
+    const success = terminal ? Math.round(100 * completed/terminal)+"% of finished" : "no finished runs";
     const cards = [
-      ["Total scans", fmtNumber(total), "across all projects", "activity", "#2563eb"],
-      ["Active", fmtNumber(running + queued), running ? `${running} running` : "queue clear", "radar", running ? "#2563eb" : "#0d9488"],
-      ["Completed", fmtNumber(completed), `${success}% completion rate`, "checkCircle", "#16a34a"],
+      ["Total scans", fmtNumber(total), "matching filters", "activity", "#2563eb"],
+      ["Active", fmtNumber(running + queued), `${running} running · ${queued} queued`, "radar", running ? "#2563eb" : "#0d9488"],
+      ["Completed", fmtNumber(completed), success, "checkCircle", "#16a34a"],
       ["Needs attention", fmtNumber(failed), "failed or partial", "alert", failed ? "#d97706" : "#64748b"],
       ["Findings", fmtNumber(findings), "recorded by scans", "bug", "#7c3aed"],
       ["Average duration", avg ? (avg >= 60 ? `${Math.round(avg / 60)}m` : `${avg}s`) : "—", "completed scans", "clock", "#64748b"],
@@ -214,28 +181,16 @@ export async function scansView(ctx) {
   }
 
   function renderActivity() {
-    const running = allScans.some((scan) => scan.status === "running");
-    const days = [];
-    const today = new Date();
-    for (let offset = 13; offset >= 0; offset -= 1) {
-      const date = new Date(today);
-      date.setDate(today.getDate() - offset);
-      const key = date.toISOString().slice(0, 10);
-      const count = allScans.filter((scan) => String(scan.created_at || "").slice(0, 10) === key).length;
-      days.push({ key, count, label: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }) });
-    }
-    const max = Math.max(1, ...days.map((day) => day.count));
-    const total = days.reduce((sum, day) => sum + day.count, 0);
-    activityEl.innerHTML = `<div class="activity-head"><div><span class="detail-label">Scan activity</span><h3>${fmtNumber(total)} scan${total === 1 ? "" : "s"} in the last 14 days</h3></div>
-      <span class="chip">${running ? "Live refresh on" : "Idle"}</span></div>
-      <div class="activity-bars">${days.map((day) => `<div class="activity-day" title="${esc(day.label)}: ${day.count} scan${day.count === 1 ? "" : "s"}">
-        <div class="activity-bar" style="height:${8 + Math.round((day.count / max) * 42)}px;opacity:${day.count ? 1 : .35}"></div>
-        <span>${esc(day.label)}</span></div>`).join("")}</div>`;
+    activity(activityEl,points,{
+      days:Number(state.date)||30, page, selected:state.day,
+      params:{project:state.project,profile:state.profile,q:state.q,date:state.date || "30",status:state.status},
+      onPage:n=>{page=n;},
+      onDay:day=>{state.day=day;persist();load();}
+    });
   }
 
   function renderCounters() {
-    const counts = countersFor(allScans, state);
-    const items = [["", "All scans", "#64748b"], ["running", "Running", "#2563eb"], ["completed", "Completed", "#16a34a"], ["partial", "Partial", "#d97706"], ["failed", "Failed", "#dc2626"], ["queued", "Queued", "#94a3b8"]];
+    const items = [["", "All scans", "#64748b"], ["running", "Running", "#2563eb"], ["completed", "Completed", "#16a34a"], ["partial", "Partial", "#d97706"], ["failed", "Failed", "#dc2626"], ["queued", "Queued", "#94a3b8"], ["cancelled","Cancelled","#94a3b8"]];
     countersEl.innerHTML = items.map(([value, label, color]) => `
       <button class="scan-counter ${state.status === value ? "active" : ""}" type="button" data-count-status="${value}" aria-pressed="${state.status === value}">
         ${value ? `<span class="dot" style="color:${color}"></span>` : ""}${esc(label)} <b>${fmtNumber(counts[value] || 0)}</b>
@@ -252,6 +207,7 @@ export async function scansView(ctx) {
 
   function renderChips() {
     const chips = [];
+    if (state.day) chips.push(filterChip("UTC day",state.day,"day"));
     if (state.q) chips.push(filterChip("Search", state.q, "q"));
     if (state.project) chips.push(filterChip("Project", projectName(state.project), "project"));
     if (state.status) chips.push(filterChip("Status", STATUS_LABEL[state.status] || state.status, "status"));
@@ -261,10 +217,20 @@ export async function scansView(ctx) {
       ? `${chips.join("")}<button class="chip-clear" type="button" id="s-clear-inline">Clear all</button>`
       : `<span class="small muted">All scans</span>`;
     chipsEl.querySelector("#s-clear-inline")?.addEventListener("click", clear);
+    chipsEl.querySelectorAll("[data-remove-filter]").forEach(btn=>btn.onclick=()=>{
+      const key=btn.dataset.removeFilter;
+      state[key]="";
+      if(key==="date") page=0;
+      const input=outlet.querySelector("#s-"+key);
+      if(input) input.value="";
+      persist();load();
+    });
   }
 
   function persist() {
+    offset=0;
     writeQuery({
+      day: state.day || null,
       q: state.q.trim() || null,
       project: state.project || null,
       status: state.status || null,
@@ -293,8 +259,12 @@ export async function scansView(ctx) {
         iconName: "activity",
         actions: `<button class="btn btn-ghost btn-sm" type="button" data-clear-inline2>${icon("x")}Clear filters</button><a class="btn btn-primary btn-sm" href="#/scans/new">${icon("plus")}New scan</a>`,
       })}
-      <div class="card-foot"><span class="muted small" id="s-foot">${fmtNumber(rows.length)} scans shown</span><span class="muted small">Auto-refreshes while scans run</span></div>
+      <div class="card-foot"><span class="muted small" id="s-foot">${total ? (offset+1)+"–"+(offset+rows.length)+" of "+total : "0 scans"} · ${interval ? "Updates every "+interval+"s" : "Manual refresh"}</span>
+      <div class="row"><button class="btn btn-ghost btn-sm" data-s-prev ${offset?"":"disabled"}>Previous</button>
+      <button class="btn btn-ghost btn-sm" data-s-next ${offset+rows.length>=total?"disabled":""}>Next</button></div></div>
     </div>`;
+    tableEl.querySelector("[data-s-prev]").onclick=()=>{offset=Math.max(0,offset-50);load();};
+    tableEl.querySelector("[data-s-next]").onclick=()=>{offset+=50;load();};
     tableEl.querySelectorAll("[data-href]").forEach((tr) => {
       tr.addEventListener("click", (event) => {
         if (event.target.closest("a, button")) return;
@@ -305,12 +275,13 @@ export async function scansView(ctx) {
       btn.addEventListener("click", () => cancelScan(btn.dataset.cancel, btn));
     });
     tableEl.querySelector("[data-clear-inline2]")?.addEventListener("click", clear);
-    countEl.innerHTML = `<strong>${fmtNumber(rows.length)}</strong> scan${rows.length === 1 ? "" : "s"}`;
+    countEl.innerHTML = `<strong>${fmtNumber(total)}</strong> scan${total === 1 ? "" : "s"}`;
   }
 
   async function load({ silent = false } = {}) {
     if (controller) controller.abort();
     controller = new AbortController();
+    const current=controller;
     if (!silent) {
       tableEl.innerHTML = skeletonTable(7);
       countEl.textContent = "Loading scans…";
@@ -322,27 +293,33 @@ export async function scansView(ctx) {
         profile: state.profile || undefined,
         q: state.q.trim() || undefined,
         date_from: dateFrom(state.date) || undefined,
-        limit: 200,
+        limit: 50, offset, activity: true, day:state.day,
       }, { signal: controller.signal });
-      if (!tableEl.isConnected) return;
-      rows = (response?.items || []).slice();
-      /* Apply the same filters locally so v1 and v2 responses behave identically. */
-      rows = filterScans(rows, state);
+      if (!tableEl.isConnected || ctx.signal.aborted || current!==controller) return;
+      total=response.total;
+      if(offset && offset>=total){offset=0;return load();}
+      rows=response.items;
+      counts=response.facets.status;
+      counts[""]=Object.values(counts).reduce((a,b)=>a+b,0);
+      points=response.activity;
+      summary=response.summary;
       renderKpis();
       renderActivity();
       renderCounters();
       renderChips();
       renderTable();
-      const running = allScans.some((scan) => scan.status === "running");
-      if (running && !timer) {
-        timer = setInterval(() => {
-          store.invalidate("scans:all");
-          api.scans({ limit: 200 }).then((fresh) => { allScans = fresh?.items || allScans; load({ silent: true }); }).catch(() => {});
-        }, 7000);
-      }
-      if (!running && timer) { clearInterval(timer); timer = null; }
+      if (interval && !timer) timer=setInterval(()=>{
+        if (!document.hidden && !ctx.signal.aborted && !outlet.querySelector("input:focus,select:focus,.sheet-open") &&
+            !tableEl.contains(document.activeElement) && !activityEl.contains(document.activeElement) &&
+            !countersEl.contains(document.activeElement)) load({silent:true});
+      },interval*1000);
+      return true;
     } catch (error) {
       if (error?.name === "AbortError") return;
+      if (silent && rows.length) {
+        countEl.textContent="Refresh failed · showing last results";
+        return;
+      }
       tableEl.innerHTML = errorCard(error.message, { title: "Scans could not load" });
       tableEl.querySelector("[data-retry]")?.addEventListener("click", () => load());
       countEl.textContent = "—";
@@ -350,7 +327,7 @@ export async function scansView(ctx) {
   }
 
   async function cancelScan(id, btn) {
-    const scan = allScans.find((s) => s.id === id);
+    const scan = rows.find((s) => s.id === id);
     const ok = await confirmDialog({
       title: "Cancel scan?",
       message: `Stop “${scan?.name || id}”? The current step will be interrupted and the scan marked cancelled.`,
@@ -363,8 +340,6 @@ export async function scansView(ctx) {
       await api.cancelScan(id);
       toast("Cancellation requested", "success");
       store.invalidate("scans:all");
-      const fresh = await api.scans({ limit: 200 });
-      allScans = fresh?.items || allScans;
       await load({ silent: true });
     } catch (error) {
       if (btn) btn.disabled = false;
@@ -373,7 +348,7 @@ export async function scansView(ctx) {
   }
 
   function clear() {
-    state.q = ""; state.project = ""; state.status = ""; state.profile = ""; state.date = "";
+    state.day=""; page=0; state.q = ""; state.project = ""; state.status = ""; state.profile = ""; state.date = "";
     outlet.querySelector("#s-q").value = "";
     outlet.querySelector("#s-project").value = "";
     outlet.querySelector("#s-status").value = "";
@@ -392,24 +367,20 @@ export async function scansView(ctx) {
   outlet.querySelector("#s-project").addEventListener("change", (e) => { state.project = e.target.value; persist(); load(); });
   outlet.querySelector("#s-status").addEventListener("change", (e) => { state.status = e.target.value; persist(); load(); });
   outlet.querySelector("#s-profile").addEventListener("change", (e) => { state.profile = e.target.value; persist(); load(); });
-  outlet.querySelector("#s-date").addEventListener("change", (e) => { state.date = e.target.value; persist(); load(); });
+  outlet.querySelector("#s-date").addEventListener("change", (e) => { state.date = e.target.value; state.day=""; page=0; persist(); load(); });
   outlet.querySelector("#s-clear").addEventListener("click", clear);
   outlet.querySelector("#scans-refresh").addEventListener("click", async () => {
     store.invalidate("scans:all");
-    const fresh = await api.scans({ limit: 200 }).catch(() => null);
-    if (fresh?.items) allScans = fresh.items;
-    load();
-    toast("Scans refreshed", "success", { timeout: 1600 });
+    if (await load())     toast("Scans refreshed", "success", { timeout: 1600 });
   });
 
-  renderCounters();
-  renderChips();
   await load();
 
   return () => {
     if (controller) controller.abort();
     if (timer) clearInterval(timer);
     onSearch.cancel();
+    cleanupSheet();
   };
 }
 

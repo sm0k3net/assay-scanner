@@ -1,3 +1,4 @@
+import "./preferences.js";
 /* Assay SPA shell — navigation, global search, sidebar status, API health. */
 
 import { Router } from "./router.js";
@@ -202,6 +203,7 @@ searchForm.addEventListener("submit", (event) => {
 document.addEventListener("keydown", (event) => {
   const shortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
   if (!shortcut && (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey)) return;
+  if (!shortcut && document.querySelector("#f-q")) return;
   if (!searchInput.getClientRects().length) return;
   const active = document.activeElement;
   const tag = active?.tagName;

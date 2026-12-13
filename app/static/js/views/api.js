@@ -55,7 +55,7 @@ const GROUPS = [
   {
     id: "scans", label: "Scans", icon: "target",
     endpoints: [
-      ["GET", "/api/scans", "Scan explorer with facets. Query: project_id, status, profile, q, dates, limit."],
+      ["GET", "/api/scans", "Filter by project_id, status, profile, q and dates. Use activity=true for daily outcomes and day=YYYY-MM-DD for UTC drill-down."],
       ["POST", "/api/scans", "Create an authorized scan: project_id, profile, target_ids, tools, options, authorization."],
       ["GET", "/api/scans/{scan_id}", "Scan detail with steps, targets, severity/confidence and delta counts."],
       ["DELETE", "/api/scans/{scan_id}", "Delete a scan, its steps, findings and reports."],
@@ -72,7 +72,7 @@ const GROUPS = [
   {
     id: "findings", label: "Findings", icon: "bug",
     endpoints: [
-      ["GET", "/api/findings", "Filterable findings. Query: project_id, severity, status, tool, confidence, kev, eol, owner, min_cvss, min_epss, date_from, date_to, sort, limit."],
+      ["GET", "/api/findings", "Search with q, quoted phrases or host: and port: fields. Filters include project_id, severity, status, tool, confidence, validation, patch_status, kev, eol, owner, min_cvss, min_epss, date_from and date_to."],
       ["GET", "/api/findings/export", "CSV export using the same filters; includes owner, KEV, EPSS and risk columns."],
       ["PATCH", "/api/findings/{finding_id}", "Triage: status (lifecycle), owner, due_date, confidence, note."],
     ],

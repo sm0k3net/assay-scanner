@@ -4,6 +4,8 @@ Assay is a self-hosted vulnerability assessment and reporting platform. It turns
 list of domains, IPs, CIDRs or IP ranges into a PTES-structured scan, orchestrates
 industry-standard tools, normalizes their findings into one risk register, and
 produces client-ready HTML, CSV and PDF reports.
+[Console guide](docs/CONSOLE.md) · Dashboard, scan activity, finding searches and display settings.
+
 See [Continuous inventory, lifecycle review and XCCDF imports](docs/MONITORING.md) for internal and external feed setup.
 
 See [Software inventory and configuration reviews](docs/INVENTORY.md) for the import format, monitoring API and evidence limits.

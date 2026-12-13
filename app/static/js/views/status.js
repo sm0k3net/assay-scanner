@@ -31,7 +31,7 @@ function normalise(status, legacy) {
   const dockerAvailable = typeof docker === "object" ? Boolean(docker?.available) : Boolean(docker);
   const tools = Array.isArray(data.tools) ? data.tools : (Array.isArray(old.tools) ? old.tools : []);
   const db = data.db || {
-    ok: true,
+    ok: null,
     path: "",
     size_bytes: null,
     wal_bytes: null,
@@ -40,7 +40,7 @@ function normalise(status, legacy) {
   const disk = data.disk || { free: old.disk_free, total: null };
   const feeds = data.feeds || {};
   const scheduler = data.scheduler || null;
-  const available = tools.filter((tool) => tool.available !== false && tool.available !== 0).length;
+  const available = tools.filter((tool) => Boolean(tool.available)).length;
   return {
     version: data.version || old.version || "—",
     time: data.time || null,
@@ -62,8 +62,8 @@ function normalise(status, legacy) {
     counts: (db && db.counts) || old.counts || {},
     oldCounts: old.counts || {},
     legacy: !status,
-    activeScans: Number(old.active_scans || 0),
-    queuedScans: Number(old.queued_scans || 0),
+    activeScans: Number(data.active_scans ?? old.active_scans ?? 0),
+    queuedScans: Number(data.queued_scans ?? old.queued_scans ?? 0),
   };
 }
 
@@ -101,13 +101,12 @@ function toolsTable(tools) {
   }
   const rows = [...tools].sort((a, b) => String(a.phase || "").localeCompare(String(b.phase || "")) || String(a.name || "").localeCompare(String(b.name || "")));
   return `<div class="table-wrap"><table class="data table-stack tool-health-table">
-    <thead><tr><th>Tool</th><th style="width:170px">Phase</th><th style="width:120px">Backend</th><th style="width:120px">Version</th><th style="width:110px">Status</th></tr></thead>
+    <thead><tr><th>Tool &amp; phase</th><th>Backend</th><th>Version</th><th>Status</th></tr></thead>
     <tbody>${rows.map((tool) => {
-      const available = tool.available !== false && tool.available !== 0;
+      const available = Boolean(tool.available);
       return `<tr>
-        <td data-label="Tool"><div class="cell-main">${esc(tool.label || tool.name || "—")}</div><div class="cell-sub mono">${esc(tool.name || tool.binary || "")}${tool.intrusive ? " · intrusive" : ""}</div></td>
-        <td data-label="Phase" class="muted">${esc(PHASE_LABEL[tool.phase] || tool.phase || "—")}</td>
-        <td data-label="Backend"><span class="chip chip-mono">${esc(tool.backend || "—")}</span></td>
+        <td data-label="Tool"><div class="cell-main">${esc(tool.label || tool.name || "—")}</div><div class="cell-sub">${esc(PHASE_LABEL[tool.phase] || tool.phase || "—")}${tool.intrusive ? " · intrusive" : ""}</div></td>
+        <td data-label="Backend" class="muted">${esc(tool.backend || "—")}</td>
         <td data-label="Version" class="mono muted">${esc(tool.version || "—")}</td>
         <td data-label="Status"><span class="avail-badge ${available ? "on" : "off"}">${available ? "Available" : "Unavailable"}</span></td>
       </tr>`;
@@ -151,7 +150,7 @@ export async function statusView(ctx) {
   if (!status && !legacy) return;
 
   const data = normalise(status, legacy);
-  const dbOk = data.db.ok !== false && data.db.ok !== 0;
+  const dbOk = Boolean(data.db.ok);
   const diskTotal = Number(data.disk.total || 0);
   const diskFree = Number(data.disk.free || 0);
   const diskUsedPct = diskTotal > 0 ? Math.max(0, Math.min(100, Math.round(((diskTotal - diskFree) / diskTotal) * 100))) : 0;
@@ -161,6 +160,15 @@ export async function statusView(ctx) {
   const schedulerEnabled = scheduler ? Boolean(scheduler.enabled) : null;
   const due = scheduler ? Number(scheduler.due || 0) : 0;
 
+  const alerts=[];
+  if (!dbOk) alerts.push(data.db.ok==null?"Database status unavailable":"Database check failed");
+  if (diskUsedPct>=78) alerts.push("Disk usage is "+diskUsedPct+"%");
+  if (schedulerEnabled && !scheduler.running) alerts.push("Scheduler enabled but stopped");
+  if (!scheduler) alerts.push("Scheduler state unavailable");
+  if (!kev.present) alerts.push("KEV cache unavailable");
+  if (!data.tools.length) alerts.push("No tool catalog");
+  if (data.tools.length>data.available) alerts.push((data.tools.length-data.available)+" tools unavailable");
+  if (data.executor.mode==="docker" && !data.executor.dockerAvailable) alerts.push("Docker unavailable");
   outlet.innerHTML = `<div class="page-head">
     <div>
       <div class="page-kicker">${icon("activity")}Control plane</div>
@@ -176,11 +184,17 @@ export async function statusView(ctx) {
 
   ${data.legacy ? `<div class="banner banner-info mb-16">${icon("info")}<div class="banner-body"><div class="banner-title">Legacy status endpoint</div><div class="banner-text">This build does not expose <span class="mono">GET /api/status</span> yet; values below come from <span class="mono">/api/system/status</span>. Feeds and scheduler details may be incomplete.</div></div></div>` : ""}
 
+  <section class="service-overview mb-16" aria-label="Health summary">
+    <div><strong>${alerts.length ? "Review "+alerts.length+" system notice"+(alerts.length===1?"":"s") : "No system notices"}</strong>
+    <p>${alerts.map(esc).join(" · ") || "All reported checks are clear."}</p></div>
+    <div><span>Disk usage</span><progress max="100" value="${diskUsedPct}"></progress><span>${diskTotal?diskUsedPct+"% used":"Unknown"}</span></div>
+    <div><span>Tool readiness</span><progress max="${data.tools.length||1}" value="${data.available}"></progress><span>${data.available} of ${data.tools.length} ready</span></div>
+  </section>
   <div class="health-grid mb-16">
     ${healthCard({
-      iconName: "database", name: "Database", state: dbOk ? "Healthy" : "Attention",
+      iconName: "database", name: "Database", state: dbOk ? "Healthy" : data.db.ok==null?"Unknown":"Attention",
       stateTone: dbOk ? "ok" : "bad", tone: dbOk ? "" : "bad",
-      value: dbOk ? "WAL · online" : "Degraded",
+      value: dbOk ? "Online" : data.db.ok==null?"—":"Degraded",
       sub: `${data.db.path ? `<span class="mono">${esc(data.db.path.split("/").pop() || data.db.path)}</span> · ` : ""}${data.db.size_bytes ? fmtBytes(data.db.size_bytes) : "size n/a"}${data.db.wal_bytes ? ` · WAL ${fmtBytes(data.db.wal_bytes)}` : ""}`,
     })}
     ${healthCard({
@@ -190,10 +204,10 @@ export async function statusView(ctx) {
       sub: `${esc(data.executor.mode)} mode · Docker ${data.executor.dockerAvailable ? "available" : "unavailable"}${data.executor.container && data.executor.container !== "—" ? ` · <span class="mono">${esc(data.executor.container)}</span>` : ""}`,
     })}
     ${healthCard({
-      iconName: "calendar", name: "Scheduler", state: scheduler ? (schedulerEnabled ? "Enabled" : "Paused") : "Unavailable",
-      stateTone: scheduler ? (schedulerEnabled ? "ok" : "warn") : "warn", tone: scheduler ? (schedulerEnabled ? "" : "warn") : "warn",
+      iconName: "calendar", name: "Scheduler", state: scheduler ? (schedulerEnabled ? scheduler.running ? "Running" : "Stopped" : "Paused") : "Unavailable",
+      stateTone: scheduler ? (schedulerEnabled && scheduler.running ? "ok" : "warn") : "warn", tone: scheduler ? (schedulerEnabled ? "" : "warn") : "warn",
       value: due ? `${fmtNumber(due)} due` : "Idle",
-      sub: scheduler ? `${scheduler.next_run ? `next ${fmtDateTime(scheduler.next_run)}` : "no upcoming run"} · check every 30s` : "Scheduling API not reported by this build.",
+      sub: scheduler ? `${scheduler.next_run ? `next ${fmtDateTime(scheduler.next_run)}` : "no upcoming run"} · check every ${fmtNumber(scheduler.interval_s)}s` : "Scheduling API not reported by this build.",
     })}
     ${healthCard({
       iconName: "zap", name: "Threat feeds", state: kev.present ? "KEV cached" : "Not cached",
@@ -214,7 +228,10 @@ export async function statusView(ctx) {
     <div class="stack">
       <section class="card">
         <div class="card-head"><div><h2 class="card-title">Tool health</h2><p class="card-sub">Executor detection at startup and on refresh</p></div><span class="chip chip-mono">${fmtNumber(data.available)}/${fmtNumber(data.tools.length)} ready</span></div>
-        ${toolsTable(data.tools)}
+        <div class="tool-search"><input class="input" type="search" id="tool-q" aria-label="Search tool health" placeholder="Search by tool, phase or backend">
+          <select class="select" id="tool-state" aria-label="Tool availability"><option value="all">All tools</option><option value="off">Unavailable</option><option value="on">Available</option></select>
+          <span class="small muted" id="tool-count" role="status"></span></div>
+        <div id="tool-list"></div>
       </section>
 
       <section class="card">
@@ -256,6 +273,17 @@ export async function statusView(ctx) {
     </div>
   </div>`;
 
+  const search=outlet.querySelector("#tool-q"), state=outlet.querySelector("#tool-state");
+  function filterTools() {
+    const q=search.value.trim().toLowerCase();
+    const tools=data.tools.filter(t=>(state.value==="all" || Boolean(t.available)===(state.value==="on")) &&
+      [t.name,t.label,t.binary,t.phase,PHASE_LABEL[t.phase],t.backend,t.version].join(" ").toLowerCase().includes(q));
+    outlet.querySelector("#tool-list").innerHTML=tools.length || !data.tools.length ? toolsTable(tools) :
+      '<p class="card-body muted">No tools match these filters.</p>';
+    outlet.querySelector("#tool-count").textContent=tools.length+" shown";
+  }
+  search.oninput=state.onchange=filterTools;
+  filterTools();
   async function refreshIntel(btn) {
     if (!btn) return;
     btn.disabled = true;
@@ -270,7 +298,15 @@ export async function statusView(ctx) {
   }
   outlet.querySelector("#st-intel")?.addEventListener("click", (e) => refreshIntel(e.currentTarget));
   outlet.querySelector("#st-intel-inline")?.addEventListener("click", (e) => refreshIntel(e.currentTarget));
-  outlet.querySelector("#st-refresh")?.addEventListener("click", () => ctx.reload());
+  outlet.querySelector("#st-refresh").onclick=async e=>{
+    const button=e.currentTarget;
+    button.disabled=true;
+    try {
+      await api.request("/status?refresh=true",{signal:ctx.signal});
+      if(!ctx.signal.aborted) ctx.reload();
+    } catch(err) {if(!ctx.signal.aborted) toast(err.message,"error");}
+    finally {button.disabled=false;}
+  };
   if (statusError && !data.legacy) {
     toast(statusError.message, "warn");
   }

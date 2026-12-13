@@ -52,10 +52,10 @@ def _finding_filters(scan_id: str, severity: str | None, tool: str | None,
 def list_scans(project_id: str | None = None, status: str | None = None,
                profile: str | None = None, q: str | None = None,
                date_from: str | None = None, date_to: str | None = None,
-               limit: int = 100, offset: int = 0):
+               limit: int = 100, offset: int = 0, activity: bool = False, day: str | None = None):
     return scanning.query_scans(project_id=project_id, status=status, profile=profile,
                                 q=q, date_from=date_from, date_to=date_to,
-                                limit=limit, offset=offset)
+                                limit=limit, offset=offset, activity=activity, day=day)
 
 
 @router.post("/scans", status_code=201)

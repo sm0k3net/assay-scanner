@@ -46,14 +46,28 @@ function normalizeFinding(raw) {
 function dateFrom(days) {
   if (!days) return "";
   const d = new Date();
-  d.setDate(d.getDate() - (Number(days) - 1));
+  d.setUTCDate(d.getUTCDate() - (Number(days) - 1));
   return d.toISOString().slice(0, 10);
 }
 
+const extra = {
+  validation: ["Validation", [["validated","Validated"],["correlated","Correlated"],["observed","Observed"],["not_applicable","Not applicable"]]],
+  min_cvss: ["CVSS", [["4","4+"],["7","7+"],["9","9+"]]],
+  min_epss: ["EPSS", [["0.01","1%+"],["0.1","10%+"],["0.5","50%+"],["0.9","90%+"]]],
+  patch_status: ["Patch", [["available,update_available","Update available"],["eol","End of life"],["unknown","Unknown"]]]
+};
+const presets = {
+  "High priority": {severity:["critical","high"],sort:"risk"},
+  "Unassigned": {owner:"unassigned"},
+  "Known exploited": {kev:"1",sort:"risk"},
+  "End of life": {eol:"1"},
+  "Verified fixes": {status:"verified_fixed",sort:"created"}
+};
 function stateFromQuery(query) {
   const hasStatus = query.has("status");
   const status = hasStatus ? (query.get("status") || "all") : "open";
   return {
+    ...Object.fromEntries(Object.keys(extra).map(k=>[k,query.get(k)||""])),
     q: query.get("q") || "",
     project: query.get("project") || "",
     severity: (query.get("severity") || "").split(",").filter(Boolean),
@@ -73,6 +87,7 @@ function stateFromQuery(query) {
 
 function apiParams(state, { paging = true } = {}) {
   return {
+    ...Object.fromEntries(Object.keys(extra).map(k=>[k,state[k]])),
     project_id: state.project || undefined,
     q: state.q.trim() || undefined,
     severity: state.severity,
@@ -211,7 +226,7 @@ function rowHtml(f) {
       <div class="cell-main truncate" title="${esc(f.name)}">${esc(f.name)}</div>
       <div class="cell-sub">${esc(f.project_name || "")}${f.owner ? ` · ${esc(f.owner)}` : ""}${f.cve ? ` · <span class="mono">${esc(f.cve)}</span>` : ""}${f.is_new ? ' · <span class="new-badge">New</span>' : ""}${f.eol ? " · EOL" : ""}</div>
     </td>
-    <td data-label="Confidence">${confidenceChip(f.confidence, f.confidence_score)}</td>
+    <td data-label="Confidence">${confidenceChip(f.confidence, f.confidence_score)}<div class="cell-sub">${esc((f.validation_status||"observed").replaceAll("_"," "))}</div></td>
     <td data-label="CVSS" class="num">${cvssCell(f)}</td>
     <td data-label="Asset"><span class="mono truncate" style="max-width:150px" title="${esc(f.host || "")}">${esc(f.host || "—")}</span></td>
     <td data-label="Tool"><span class="chip chip-mono">${esc(f.tool || "—")}</span></td>
@@ -269,10 +284,17 @@ export async function findingsView(ctx) {
     </div>
   </div>
 
+  <div class="review-shortcuts" role="group" aria-label="Finding presets">
+    ${Object.keys(presets).map(label=>`<button type="button" data-view="${label}">${label}</button>`).join("")}
+    <button type="button" id="f-pin">${icon("bookmark")}Save view</button>
+    <button type="button" id="f-recall" hidden>Restore view</button>
+    <button type="button" id="f-forget" hidden>Forget view</button>
+  </div>
+  <details class="search-help"><summary>Search tips</summary>Combine words, quoted phrases and fields. Try <code>host:example.test port:443</code> or <code>owner:"Web Team" cve:2025</code>. Fields include name, service, tool, host, target, cve, cwe, id and port. Each term must match. Press / to focus search.</details>
   <div class="filters" role="search">
     <div class="filter-search">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
-      <input id="f-q" type="search" placeholder="Search findings, assets, CVEs…" value="${esc(state.q)}" autocomplete="off" aria-label="Search findings">
+      <input id="f-q" type="search" maxlength="512" placeholder="Search words or host:… port:…  /" value="${esc(state.q)}" autocomplete="off" aria-label="Search findings">
     </div>
     <select class="select" id="f-project" aria-label="Project">
       <option value="">All projects</option>
@@ -281,14 +303,17 @@ export async function findingsView(ctx) {
     ${multiPopover("severity", "Severity", SEVERITIES.map((s) => [s, SEVERITY_LABEL[s], SEVERITY_COLOR[s]]), state.severity)}
     <select class="select" id="f-status" aria-label="Lifecycle status">
       <option value="open" ${state.status === "open" ? "selected" : ""}>Open (actionable)</option>
+      <option value="reported" ${state.status==="reported"?"selected":""}>Exclude false positives</option>
       <option value="all" ${state.status === "all" ? "selected" : ""}>All statuses</option>
-      ${FINDING_STATUSES.map((s) => `<option value="${s}" ${state.status === s ? "selected" : ""}>${esc(STATUS_LABEL[s] || s)}</option>`).join("")}
+      ${FINDING_STATUSES.filter(s=>s!=="open").map((s) => `<option value="${s}" ${state.status === s ? "selected" : ""}>${esc(STATUS_LABEL[s] || s)}</option>`).join("")}
     </select>
     <select class="select" id="f-tool" aria-label="Tool">
       <option value="">Any tool</option>
       ${TOOL_OPTIONS.map((t) => `<option value="${esc(t)}" ${t === state.tool ? "selected" : ""}>${esc(t)}</option>`).join("")}
     </select>
     ${multiPopover("confidence", "Confidence", CONFIDENCES.map((c) => [c, CONFIDENCE_LABEL[c], null]), state.confidence)}
+    <button type="button" class="btn btn-ghost btn-sm" id="f-more" aria-expanded="false">More filters</button>
+    <button class="btn btn-subtle btn-sm" type="button" id="f-clear-top">Clear</button>
     <select class="select" id="f-kev" aria-label="CISA KEV">
       <option value="" ${!state.kev ? "selected" : ""}>KEV: any</option>
       <option value="1" ${state.kev === "1" ? "selected" : ""}>KEV only</option>
@@ -297,22 +322,24 @@ export async function findingsView(ctx) {
     <select class="select" id="f-eol" aria-label="End-of-life">
       <option value="" ${!state.eol ? "selected" : ""}>EOL: any</option>
       <option value="1" ${state.eol === "1" ? "selected" : ""}>EOL only</option>
-      <option value="0" ${state.eol === "0" ? "selected" : ""}>Supported</option>
+      <option value="0" ${state.eol === "0" ? "selected" : ""}>No EOL flag</option>
     </select>
     <select class="select" id="f-owner" aria-label="Owner">
       <option value="">Any owner</option>
     </select>
+    ${Object.entries(extra).map(([k,[label,options]])=>`<select class="select" id="f-${k}" aria-label="${label}">
+      <option value="">Any ${label}</option>${options.map(([v,l])=>`<option value="${v}">${label} · ${l}</option>`).join("")}
+    </select>`).join("")}
     <select class="select" id="f-date" aria-label="Date range">
       ${DATE_OPTIONS.map(([value, label]) => `<option value="${value}" ${value === state.date ? "selected" : ""}>${esc(label)}</option>`).join("")}
     </select>
-    <div class="spacer"></div>
-    <button class="btn btn-subtle btn-sm" type="button" id="f-clear-top">Clear</button>
+
   </div>
 
   <div class="filters-meta">
     <div class="filter-chips" id="f-chips"></div>
     <div class="row" style="gap:8px;flex-wrap:wrap">
-      <span class="result-count" id="f-count">Loading findings…</span>
+      <span class="result-count" id="f-count" role="status">Loading findings…</span>
       <span class="vertical-rule desktop-only" aria-hidden="true"></span>
       <label class="small muted desktop-only" for="f-sort">Sort</label>
       <select class="select select-sm" id="f-sort" style="width:118px" aria-label="Sort findings">
@@ -338,6 +365,14 @@ export async function findingsView(ctx) {
   let facets = null;
   let owners = [];
   const cleanupSheet = initFilterSheet(outlet);
+  const more=outlet.querySelector("#f-more");
+  const advanced=["kev","eol","owner","date",...Object.keys(extra)];
+  function toggleAdvanced(open) {
+    more.setAttribute("aria-expanded",String(open));
+    more.textContent=open?"Fewer filters":"More filters";
+  }
+  more.onclick=()=>toggleAdvanced(more.getAttribute("aria-expanded")!=="true");
+  toggleAdvanced(advanced.some(k=>state[k]));
 
   function projectName(id) {
     return projects.find((p) => p.id === id)?.name || id;
@@ -345,6 +380,7 @@ export async function findingsView(ctx) {
 
   function persistUrl() {
     writeQuery({
+      ...Object.fromEntries(Object.keys(extra).map(k=>[k,state[k]])),
       q: state.q.trim() || null,
       project: state.project || null,
       severity: state.severity,
@@ -363,14 +399,17 @@ export async function findingsView(ctx) {
 
   function renderChips() {
     const chips = [];
+    for (const [k,[label,options]] of Object.entries(extra)) {
+      if(state[k]) chips.push(filterChip(label,options.find(([v])=>v===state[k])?.[1]||state[k],k));
+    }
     if (state.q) chips.push(filterChip("Search", state.q, "q"));
     if (state.project) chips.push(filterChip("Project", projectName(state.project), "project"));
     for (const sev of state.severity) chips.push(filterChip("Severity", SEVERITY_LABEL[sev] || sev, `severity:${sev}`));
-    if (state.status && state.status !== "open") chips.push(filterChip("Lifecycle", state.status === "all" ? "All statuses" : STATUS_LABEL[state.status] || state.status, "status"));
+    if (state.status && state.status !== "open") chips.push(filterChip("Lifecycle", state.status === "all" ? "All statuses" : state.status==="reported" ? "Excluding false positives" : STATUS_LABEL[state.status] || state.status, "status"));
     if (state.tool) chips.push(filterChip("Tool", state.tool, "tool"));
     for (const conf of state.confidence) chips.push(filterChip("Confidence", CONFIDENCE_LABEL[conf] || conf, `confidence:${conf}`));
     if (state.kev) chips.push(filterChip("KEV", state.kev === "1" ? "Only KEV" : "Not KEV", "kev"));
-    if (state.eol) chips.push(filterChip("EOL", state.eol === "1" ? "Only EOL" : "Supported", "eol"));
+    if (state.eol) chips.push(filterChip("EOL", state.eol === "1" ? "Only EOL" : "No EOL flag", "eol"));
     if (state.owner) chips.push(filterChip("Owner", state.owner, "owner"));
     if (state.date) chips.push(filterChip("Date", DATE_OPTIONS.find(([v]) => v === state.date)?.[1] || state.date, "date"));
     chipsEl.innerHTML = chips.length
@@ -396,7 +435,7 @@ export async function findingsView(ctx) {
 
   function refreshOwnerOptions() {
     const current = ownerSelect.value;
-    const set = new Set(owners);
+    const set = new Set(["unassigned", ...owners]);
     if (state.owner) set.add(state.owner);
     const list = [...set].sort((a, b) => a.localeCompare(b));
     ownerSelect.innerHTML = `<option value="">Any owner</option>${list.map((owner) => `<option value="${esc(owner)}" ${owner === current ? "selected" : ""}>${esc(owner)}</option>`).join("")}`;
@@ -404,6 +443,11 @@ export async function findingsView(ctx) {
   }
 
   function syncControls() {
+    for (const k of Object.keys(extra)) {
+      const control=outlet.querySelector("#f-"+k);
+      if (state[k] && !Array.from(control.options).some(o=>o.value===state[k])) control.add(new Option(extra[k][0]+" · "+state[k],state[k]));
+      control.value=state[k];
+    }
     outlet.querySelector("#f-q").value = state.q;
     outlet.querySelector("#f-project").value = state.project;
     outlet.querySelector("#f-status").value = state.status;
@@ -523,10 +567,10 @@ export async function findingsView(ctx) {
     const pager = tableEl.querySelector("#f-pager");
     pager.innerHTML = `<span class="pager-info">Showing <strong>${fmtNumber(items.length)}</strong> of <strong>${fmtNumber(total)}</strong> findings</span>
       <div class="pager-actions">
-        ${items.length < total ? `<button class="btn btn-ghost btn-sm" type="button" id="f-more">Load ${Math.min(LIMIT, total - items.length)} more ${icon("chevronDown")}</button>` : ""}
+        ${items.length < total ? `<button class="btn btn-ghost btn-sm" type="button" id="f-load-more">Load ${Math.min(LIMIT, total - items.length)} more ${icon("chevronDown")}</button>` : ""}
         <button class="btn btn-subtle btn-sm" type="button" id="f-reset">Back to top</button>
       </div>`;
-    pager.querySelector("#f-more")?.addEventListener("click", loadMore);
+    pager.querySelector("#f-load-more")?.addEventListener("click", loadMore);
     pager.querySelector("#f-reset")?.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
     countEl.innerHTML = `<strong>${fmtNumber(total)}</strong> finding${total === 1 ? "" : "s"}`;
   }
@@ -587,6 +631,11 @@ export async function findingsView(ctx) {
       items = append ? items.concat(incoming) : incoming;
       total = Number(response?.total ?? items.length);
       facets = response?.facets || null;
+      const toolSelect=outlet.querySelector("#f-tool");
+      const tools=new Set([...TOOL_OPTIONS,...Object.keys(facets?.tool||{}),state.tool]);
+      toolSelect.replaceChildren(new Option("Any tool",""));
+      for(const t of [...tools].filter(Boolean).sort()) toolSelect.add(new Option(t+" ("+(facets?.tool?.[t]||0)+")",t));
+      toolSelect.value=state.tool;
       const ownerMap = new Map();
       for (const f of items) if (f.owner) ownerMap.set(f.owner, true);
       if (facets?.owner && typeof facets.owner === "object" && !Array.isArray(facets.owner)) {
@@ -619,6 +668,8 @@ export async function findingsView(ctx) {
   }
 
   function clearFilters() {
+    for(const k of Object.keys(extra)) state[k]="";
+    onSearch.cancel();
     state.q = "";
     state.project = "";
     state.severity = [];
@@ -648,6 +699,35 @@ export async function findingsView(ctx) {
 
   /* ----------------------------------------------------------------- events */
 
+  const pinKey="assay.findings.view.v1";
+  const recall=outlet.querySelector("#f-recall"), forget=outlet.querySelector("#f-forget");
+  function refreshPin(){
+    try {recall.hidden=forget.hidden=!localStorage.getItem(pinKey);} catch {recall.hidden=forget.hidden=true;}
+  }
+  refreshPin();
+  function setView(values) {
+    onSearch.cancel();
+    Object.assign(state,values);
+    if(advanced.some(k=>state[k])) toggleAdvanced(true);
+    const btn=outlet.querySelector("#f-group");
+    btn.classList.toggle("active",state.group);
+    btn.setAttribute("aria-pressed",String(state.group));
+    syncControls();refilter();
+  }
+  outlet.querySelectorAll("[data-view]").forEach(btn=>btn.onclick=()=>setView({
+    ...stateFromQuery(new URLSearchParams()),project:state.project,date:state.date,...presets[btn.dataset.view]
+  }));
+  outlet.querySelector("#f-pin").onclick=()=>{
+    try {
+      if(state.q!==outlet.querySelector("#f-q").value){onSearch.cancel();state.q=outlet.querySelector("#f-q").value;refilter();}
+      persistUrl();
+      localStorage.setItem(pinKey,location.hash.split("?").slice(1).join("?")||"status=open");
+      refreshPin();toast("Filters saved in this browser","success");
+    } catch {toast("Browser storage unavailable","error");}
+  };
+  recall.onclick=()=>setView(stateFromQuery(new URLSearchParams(localStorage.getItem(pinKey))));
+  forget.onclick=()=>{localStorage.removeItem(pinKey);refreshPin();};
+  for(const k of Object.keys(extra)) outlet.querySelector("#f-"+k).onchange=e=>{state[k]=e.target.value;refilter();};
   const onSearch = debounce(() => {
     state.q = outlet.querySelector("#f-q").value;
     refilter();
@@ -655,6 +735,7 @@ export async function findingsView(ctx) {
   outlet.querySelector("#f-q").addEventListener("input", onSearch);
   outlet.querySelector("#f-q").addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      onSearch.cancel();
       outlet.querySelector("#f-q").value = "";
       state.q = "";
       refilter();
@@ -790,13 +871,19 @@ export async function findingsView(ctx) {
     saveTriage(select.dataset.status, { status: select.value }, select);
   });
 
-  const onDocKey = (event) => { if (event.key === "Escape") closePopovers(); };
+  const onDocKey = (event) => {
+    if(event.key==="Escape") closePopovers();
+    if(event.key==="/" && !document.querySelector(".modal,.drawer") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.target.closest("input,textarea,select,[contenteditable]")){
+      event.preventDefault();outlet.querySelector("#f-q").focus();
+    }
+  };
   const onDocDown = (event) => {
     if (!outlet.contains(event.target) || !event.target.closest(".popover-wrap")) closePopovers();
   };
   document.addEventListener("keydown", onDocKey);
   document.addEventListener("mousedown", onDocDown);
 
+  syncControls();
   await load();
   renderChips();
 

@@ -1,5 +1,6 @@
 /* Settings — executor, tool health, feeds, scheduler, API and system counts. */
 
+import { defaults, preferences, savePreferences } from "../preferences.js";
 import { api } from "../api.js";
 import {
   esc, icon, fmtNumber, fmtBytes, fmtDateTime, timeAgo, emptyState, errorCard,
@@ -133,9 +134,30 @@ export async function settingsView(ctx) {
 
   ${data.legacy ? `<div class="banner banner-info mb-16">${icon("info")}<div class="banner-body"><div class="banner-title">Legacy runtime endpoint</div><div class="banner-text">Feeds and scheduler details come from the legacy system endpoint. They appear once the v3 <span class="mono">/api/status</span> endpoint is available.</div></div></div>` : ""}
 
-  <div class="asset-detail-grid">
+  <nav class="review-shortcuts settings-nav" aria-label="Settings categories">
+    <button data-section="display">Console</button><button data-section="runtime">Execution &amp; scheduling</button>
+    <button data-section="security">Security &amp; data</button><button data-section="integrations">Tools &amp; API</button>
+  </nav>
+  <section class="card" data-settings="display">
+    <div class="card-head"><div><h2 class="card-title">Console preferences</h2><p class="card-sub">Saved in this browser. These controls only change how you view the workspace.</p></div></div>
+    <form class="card-body" id="display-form">
+      <div class="display-grid">
+        ${[
+          ["density","Table density","Adjust spacing in list views.",[["comfortable","Comfortable"],["compact","Compact"]]],
+          ["motion","Animations","System follows your device’s reduced motion setting.",[["system","System"],["reduced","Reduce motion"]]],
+          ["days","Dashboard window","A date range in a shared link takes priority.",["7","30","90","365"].map(d=>[d,d+" days"])],
+          ["refresh","Scan list refresh","Updates pause while the tab is hidden.",[["0","Manual"],["15","15 seconds"],["30","30 seconds"],["60","1 minute"]]]
+        ].map(([name,title,help,options])=>`<label class="display-field"><strong>${title}</strong><span>${help}</span>
+          <select name="${name}" class="select" aria-label="${title}">${options.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>`).join("")}
+      </div>
+      <div class="row wrap mt-16"><button class="btn btn-primary">Save preferences</button>
+      <button type="button" class="btn btn-ghost" id="display-reset">Restore defaults</button>
+      <span class="muted small" role="status" id="display-state"></span></div>
+    </form>
+  </section>
+  <div class="asset-detail-grid settings-content">
     <div class="stack">
-      <section class="card">
+      <section class="card" data-settings="runtime">
         <div class="card-head"><div><h2 class="card-title">Executor</h2><p class="card-sub">Where external tools run</p></div><span class="status-dot" data-state="${data.executor.dockerAvailable || data.executor.mode === "host" ? "ok" : "warn"}" style="margin-right:4px"></span></div>
         <div class="executor-card">
           <span class="executor-icon">${icon("server")}</span>
@@ -170,14 +192,14 @@ export async function settingsView(ctx) {
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" data-settings="integrations">
         <div class="card-head"><div><h2 class="card-title">Tool health</h2><p class="card-sub">Detected by the executor; versions are sanitized</p></div><span class="chip chip-mono">${fmtNumber(available)}/${fmtNumber(tools.length)} ready</span></div>
         ${toolRows(tools)}
       </section>
     </div>
 
     <div class="stack">
-      <section class="card">
+      <section class="card" data-settings="integrations">
         <div class="card-head"><div><h2 class="card-title">Feeds &amp; intel</h2><p class="card-sub">Risk enrichment sources</p></div><span class="avail-badge ${kev.present ? "on" : "off"}">${kev.present ? "KEV cached" : "KEV missing"}</span></div>
         <div class="card-body">
           ${feedList(data.feeds)}
@@ -189,25 +211,25 @@ export async function settingsView(ctx) {
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" data-settings="runtime">
         <div class="card-head"><div><h2 class="card-title">Scheduler</h2><p class="card-sub">Recurring assessments</p></div>${scheduler ? `<span class="avail-badge ${scheduler.enabled ? "on" : "off"}">${scheduler.enabled ? "Enabled" : "Paused"}</span>` : ""}</div>
         <div class="card-body">
           ${scheduler ? `
             <div class="kv"><span class="k">Status</span><span class="v">${scheduler.enabled ? "Enabled" : "Paused"}</span></div>
             <div class="kv"><span class="k">Due now</span><span class="v">${fmtNumber(scheduler.due || 0)}</span></div>
             <div class="kv"><span class="k">Next run</span><span class="v">${scheduler.next_run ? esc(fmtDateTime(scheduler.next_run)) : "—"}</span></div>
-            <div class="kv"><span class="k">Check interval</span><span class="v">30 seconds</span></div>
+            <div class="kv"><span class="k">Check interval</span><span class="v">${fmtNumber(scheduler.interval_s)} seconds</span></div>
             <a class="btn btn-ghost btn-sm btn-block mt-12" href="#/schedules">${icon("calendar")}Manage schedules</a>`
             : `<p class="small muted" style="line-height:1.6">Scheduler details are not reported by this build.</p><a class="btn btn-ghost btn-sm btn-block mt-12" href="#/schedules">${icon("calendar")}Schedules</a>`}
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" data-settings="security">
         <div class="card-head"><div><h2 class="card-title">System counts</h2><p class="card-sub">Persisted records</p></div></div>
         <div class="card-body">${countsGrid(data.counts)}</div>
       </section>
 
-      <section class="card">
+      <section class="card" data-settings="security">
         <div class="card-head"><div><h2 class="card-title">Storage</h2></div></div>
         <div class="card-body">
           <div class="kv"><span class="k">Database size</span><span class="v">${data.db.size_bytes ? fmtBytes(data.db.size_bytes) : "—"}</span></div>
@@ -218,7 +240,7 @@ export async function settingsView(ctx) {
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" data-settings="security">
         <div class="card-head"><div><h2 class="card-title">Security &amp; tenancy</h2><p class="card-sub">Access model and data handling</p></div><span class="chip">Single tenant</span></div>
         <div class="card-body">
           <div class="kv"><span class="k">Authentication</span><span class="v">Instance key · 8-hour session</span></div>
@@ -230,7 +252,7 @@ export async function settingsView(ctx) {
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" data-settings="security">
         <div class="card-head"><div><h2 class="card-title">Data, retention &amp; backup</h2><p class="card-sub">Local-first storage</p></div></div>
         <div class="card-body">
           <div class="kv"><span class="k">Data directory</span><span class="v mono">data/</span></div>
@@ -241,7 +263,7 @@ export async function settingsView(ctx) {
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" data-settings="integrations">
         <div class="card-head"><div><h2 class="card-title">API &amp; health</h2><span class="avail-badge ${health ? "on" : "off"}">${health ? "Reachable" : "Unknown"}</span></div></div>
         <div class="card-body">
           <div class="kv"><span class="k">Version</span><span class="v mono">${esc(data.version)}</span></div>
@@ -256,6 +278,29 @@ export async function settingsView(ctx) {
       </section>
     </div>
   </div>`;
+
+  const display = outlet.querySelector("#display-form");
+  const message = outlet.querySelector("#display-state");
+  function showValues(values) {
+    for(const [k,v] of Object.entries(values)) display.elements.namedItem(k).value=v;
+  }
+  showValues(preferences());
+  display.onchange=()=>{message.textContent="Unsaved preferences";};
+  outlet.querySelector("#display-reset").onclick=()=>{showValues(defaults);message.textContent="Save to apply defaults";};
+  display.onsubmit=e=>{
+    e.preventDefault();
+    try {savePreferences(Object.fromEntries(new FormData(display)));message.textContent="Preferences saved";}
+    catch {message.textContent="Browser storage is unavailable.";}
+  };
+  const groups=outlet.querySelectorAll("[data-section]");
+  const panels=outlet.querySelectorAll("[data-settings]");
+  function selectSection(name) {
+    for(const button of groups) button.setAttribute("aria-pressed",String(button.dataset.section===name));
+    for(const panel of panels) panel.hidden=panel.dataset.settings!==name;
+    outlet.querySelector(".settings-content").hidden=name==="display";
+  }
+  for(const btn of groups) btn.onclick=()=>selectSection(btn.dataset.section);
+  selectSection("display");
 
   const form = outlet.querySelector("#executor-form");
   const modeSelect = outlet.querySelector("#executor-mode");
@@ -272,6 +317,20 @@ export async function settingsView(ctx) {
     saveButton.disabled = true;
     note.textContent = message || "Runtime settings are read-only on this build.";
   };
+  containerInput.required=true;
+  containerInput.maxLength=120;
+  const undo = document.createElement("button");
+  undo.type="button";undo.textContent="Discard changes";undo.className="btn btn-ghost btn-sm";
+  saveButton.after(undo);
+  function updateDirty() {
+    const changed=modeSelect.value!==data.executor.mode || containerInput.value.trim()!==containerInput.defaultValue;
+    saveButton.disabled=readOnly || !changed || !containerInput.value.trim();
+    undo.disabled=readOnly || !changed;
+    if(!readOnly) note.textContent=changed?"Unsaved changes apply to future scans.":"No pending changes.";
+  }
+  undo.onclick=()=>{form.reset();errorBox.hidden=true;updateDirty();};
+  form.oninput=updateDirty;
+  updateDirty();
   if (readOnly) setReadOnly();
 
   form.addEventListener("submit", async (event) => {
@@ -286,7 +345,7 @@ export async function settingsView(ctx) {
         docker_container: containerInput.value.trim(),
       });
       toast("Executor settings saved", "success");
-      note.textContent = "Saved. New scans will use this executor.";
+      ctx.reload();
     } catch (error) {
       if (error.status === 404 || error.status === 405) {
         errorBox.hidden = false;
@@ -297,7 +356,7 @@ export async function settingsView(ctx) {
         errorBox.innerHTML = `<div class="banner">${icon("alert")}<div class="banner-body"><div class="banner-title">Could not save settings</div><div class="banner-text">${esc(error.message)}</div></div></div>`;
       }
     } finally {
-      saveButton.disabled = readOnly;
+      updateDirty();
       saveButton.innerHTML = `${icon("check")}Save executor`;
     }
   });

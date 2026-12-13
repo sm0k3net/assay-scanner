@@ -1,6 +1,8 @@
+import { activity } from "../activity.js";
+import { preferences } from "../preferences.js";
 /* Dashboard — posture KPIs, severity mix, trend, scan activity, assets, activity. */
 
-import { api } from "../api.js";
+import { api, query } from "../api.js";
 import { store } from "../store.js";
 import {
   esc, icon, fmtNumber, fmtCompact, fmtDate, fmtDateTime, timeAgo, pctOf, deltaChip, severityChip,
@@ -131,24 +133,8 @@ function trendChart(trend) {
   </svg>`;
 }
 
-function scanSpark(scanTrend) {
-  if (!scanTrend || !scanTrend.length) return "";
-  const rows = scanTrend.slice(-16);
-  const width = 300, height = 48, gap = 3;
-  const bw = (width - gap * (rows.length - 1)) / rows.length;
-  const max = Math.max(...rows.map((r) => Number(r.total || 0)), 1);
-  const bars = rows.map((r, i) => {
-    const total = Number(r.total || 0);
-    const h = total ? Math.max(4, (total / max) * 38) : 2;
-    const x = i * (bw + gap);
-    const color = Number(r.failed) ? "#dc2626" : Number(r.completed) ? "#0d9488" : total ? "#2563eb" : "#e5e9f0";
-    return `<rect x="${x.toFixed(1)}" y="${(44 - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${color}"><title>${esc(r.date)} — ${total} scan${total === 1 ? "" : "s"}${r.failed ? ` · ${r.failed} failed` : ""}</title></rect>`;
-  }).join("");
-  return `<svg viewBox="0 0 ${width} ${height}" class="chart-svg" aria-hidden="true" style="height:48px">${bars}</svg>`;
-}
-
-function kpiCard({ label, value, iconName, tone = "", deltaHtml = "", foot = "" }) {
-  return `<article class="kpi">
+function kpiCard({ href, label, value, iconName, tone = "", deltaHtml = "", foot = "" }) {
+  return `<article class="kpi">${href ? `<a class="metric-link" aria-label="${esc(label)}" href="${esc(href)}"></a>` : ""}
     <div class="kpi-top">
       <span class="kpi-label">${esc(label)}</span>
       <span class="kpi-icon ${tone}">${icon(iconName)}</span>
@@ -168,9 +154,12 @@ function chartLegend(severity) {
 function statusBars(statuses) {
   const rows = [
     ["open", "Open", "#0284c7"],
-    ["confirmed", "Confirmed", "#16a34a"],
+    ["triaged", "Triaged", "#6366f1"],
+    ["assigned", "Assigned", "#2563eb"],
+    ["mitigated", "Mitigated", "#0d9488"],
+    ["verified_fixed", "Verified fixed", "#16a34a"],
     ["false_positive", "False positive", "#94a3b8"],
-    ["accepted", "Accepted", "#0d9488"],
+    ["accepted_risk", "Accepted risk", "#0d9488"],
   ];
   const total = rows.reduce((sum, [key]) => sum + Number(statuses?.[key] || 0), 0);
   const body = total ? rows.map(([key, label, color]) => {
@@ -263,6 +252,7 @@ function schedulesCard(data) {
 
 function content(data, projectId, days) {
   const t = data.totals;
+  const findings = params=>"#/findings"+query({project:projectId,date:days,status:"reported",...params});
   const critHigh = Number(t.critical || 0) + Number(t.high || 0);
   const activeScans = data.activeScans;
   const scanStatus = data.scanStatus || {};
@@ -298,52 +288,50 @@ function content(data, projectId, days) {
   </section>
   <div class="kpi-grid">
     ${kpiCard({
-      label: "Open findings", iconName: "shieldAlert", tone: "crit",
+      href:findings({status:"open"}), label: "Open findings", iconName: "shieldAlert", tone: "crit",
       value: fmtNumber(t.open ?? t.findings),
-      deltaHtml: delta(data.deltas.findings_pct, { goodWhen: "down" }),
-      foot: `vs previous ${data.range_days || 30} days`,
+      foot: `${fmtNumber(t.findings)} reported in ${days} days`,
     })}
     ${kpiCard({
-      label: "Critical & high", iconName: "bug", tone: "amber",
+      href:findings({severity:"critical,high"}), label: "Critical & high", iconName: "bug", tone: "amber",
       value: fmtNumber(critHigh),
-      deltaHtml: delta(data.deltas.critical_pct, { goodWhen: "down" }),
       foot: `${fmtNumber(t.critical)} critical · ${fmtNumber(t.high)} high`,
     })}
     ${kpiCard({
       label: "Active scans", iconName: "activity",
       value: fmtNumber(activeScans),
-      deltaHtml: delta(data.deltas.scans_pct, { goodWhen: "up" }),
-      foot: `${fmtNumber(completed)} completed · ${fmtNumber(failed)} failed`,
+      foot: "Running or queued now",
     })}
     ${kpiCard({
-      label: "Asset inventory", iconName: "target", tone: "teal",
+      href:"#/assets"+query({project:projectId}), label: "Asset inventory", iconName: "target", tone: "teal",
       value: fmtNumber(data.v3.assets !== null ? data.v3.assets : t.targets),
-      deltaHtml: `<span class="delta flat">${fmtNumber(t.projects)} projects</span>`,
+      deltaHtml: `<span class="delta flat">${fmtNumber(t.projects)} ${t.projects===1?"project":"projects"}</span>`,
       foot: `${fmtNumber(rangeScans)} scans · ${fmtNumber(data.toolsAvailable)} tools ready`,
     })}
   </div>
 
+  <div id="dash-activity" class="scan-activity"></div>
   <div class="kpi-grid secondary">
     ${kpiCard({
-      label: "CISA KEV", iconName: "zap", tone: "crit",
+      href:findings({kev:1}), label: "CISA KEV", iconName: "zap", tone: "crit",
       value: data.v3.kev === null ? "—" : fmtNumber(data.v3.kev),
-      deltaHtml: `<span class="delta flat">known exploited</span>`,
-      foot: data.v3.kev === null ? "not reported by this API" : "findings with active exploitation",
+      deltaHtml: `<span class="delta flat">KEV</span>`,
+      foot: data.v3.kev === null ? "not reported by this API" : "matches in the KEV catalog",
     })}
     ${kpiCard({
-      label: "EOL assets", iconName: "alert", tone: "amber",
+      href:findings({eol:1}), label: "EOL findings", iconName: "alert", tone: "amber",
       value: data.v3.eol === null ? "—" : fmtNumber(data.v3.eol),
-      deltaHtml: `<span class="delta flat">unsupported</span>`,
-      foot: data.v3.eol === null ? "not reported by this API" : "no vendor security updates",
+      deltaHtml: `<span class="delta flat">flagged</span>`,
+      foot: data.v3.eol === null ? "not reported by this API" : "review reported support dates",
     })}
     ${kpiCard({
       label: "Patch backlog", iconName: "layers", tone: "teal",
       value: data.v3.patchBacklog === null ? "—" : fmtNumber(data.v3.patchBacklog),
-      deltaHtml: `<span class="delta flat">${data.v3.patchable === null ? "open" : `${fmtNumber(data.v3.patchable)} patchable`}</span>`,
-      foot: "missing updates with a fixed version",
+
+      foot: "unresolved patch records · all dates",
     })}
     ${kpiCard({
-      label: "Verified fixed", iconName: "checkCircle", tone: "teal",
+      href:findings({status:"verified_fixed"}), label: "Verified fixed", iconName: "checkCircle", tone: "teal",
       value: data.v3.verifiedFixed === null ? "—" : fmtNumber(data.v3.verifiedFixed),
       deltaHtml: `<span class="delta down">${data.v3.verifiedFixed === null ? "—" : "validated"}</span>`,
       foot: "remediated & retested",
@@ -351,9 +339,7 @@ function content(data, projectId, days) {
   </div>
 
   <div class="dash-grid mt-16">
-    ${topRisksCard(data)}
-    ${eolCard(data)}
-    ${schedulesCard(data)}
+
 
     <section class="card span-8">
       <div class="card-head">
@@ -384,6 +370,9 @@ function content(data, projectId, days) {
       </div>
     </section>
 
+    ${topRisksCard(data)}
+    ${eolCard(data)}
+    ${schedulesCard(data)}
     <section class="card span-4">
       <div class="card-head">
         <div><h2 class="card-title">Confidence & triage</h2><p class="card-sub">Validation depth · false positives excluded from KPIs</p></div>
@@ -394,36 +383,6 @@ function content(data, projectId, days) {
         <div class="divider mt-16" style="margin-bottom:12px"></div>
         <p class="detail-label">Triage status</p>
         ${statusBars(data.statuses)}
-      </div>
-    </section>
-
-    <section class="card span-4">
-      <div class="card-head">
-        <div><h2 class="card-title">Scan activity</h2><p class="card-sub">${fmtNumber(rangeScans)} runs in this window</p></div>
-        <a class="card-link" href="#/scans">Scans ${icon("arrowRight")}</a>
-      </div>
-      <div class="card-body" style="padding-top:14px">
-        <div class="row-between mb-12">
-          <div><span class="strong" style="font-size:22px">${fmtNumber(data.activeScans)}</span><span class="muted small" style="margin-left:6px">running now</span></div>
-          <span class="status ${incomplete ? "status-partial" : ""}">${incomplete ? `${incomplete} incomplete` : `${completed} completed`}</span>
-        </div>
-        ${scanSpark(data.scanTrend)}
-        <div class="barlist mt-16" style="gap:8px">
-          ${[
-            ["Completed", scanStatus.completed, "#16a34a"],
-            ["Running", scanStatus.running, "#2563eb"],
-            ["Partial", scanStatus.partial, "#d97706"],
-            ["Failed", scanStatus.failed, "#dc2626"],
-            ["Queued", scanStatus.queued, "#64748b"],
-            ["Cancelled", scanStatus.cancelled, "#94a3b8"],
-          ].map(([label, value, color]) => {
-            const n = Number(value || 0);
-            return `<div class="row-between" style="font-size:11.5px">
-              <span class="row" style="gap:6px"><span class="legend-dot" style="background:${color}"></span><span class="muted">${label}</span></span>
-              <span class="strong num">${fmtNumber(n)}</span>
-            </div>`;
-          }).join("")}
-        </div>
       </div>
     </section>
 
@@ -522,7 +481,7 @@ export async function dashboardView(ctx) {
     if (error?.name === "AbortError") return;
   }
 
-  let days = Number(ctx.query.get("days")) || 30;
+  let days = Number(ctx.query.get("days")) || Number(preferences().days);
   if (!RANGES.includes(days)) days = 30;
   let projectId = ctx.query.get("project") || "";
 
@@ -558,15 +517,17 @@ export async function dashboardView(ctx) {
       if (!container.isConnected) return;
       const data = normalise(raw);
       container.innerHTML = content(data, projectId, days);
+      activity(container.querySelector("#dash-activity"),data.scanTrend || [],{days,params:{date:days,project:projectId}});
       const sub = outlet.querySelector("#dash-sub");
       if (sub) {
         const projectName = projects.find((p) => p.id === projectId)?.name;
         sub.innerHTML = projectName
           ? `Posture for <strong>${esc(projectName)}</strong> · last ${days} days`
-          : `Posture across <strong>${fmtNumber(data.totals.projects)} projects</strong> · last ${days} days`;
+          : `Posture across <strong>${fmtNumber(data.totals.projects)} ${data.totals.projects===1?"project":"projects"}</strong> · last ${days} days`;
       }
       container.removeAttribute("aria-busy");
       bindContent();
+      return true;
     } catch (error) {
       if (error?.name === "AbortError") return;
       container.removeAttribute("aria-busy");
@@ -601,7 +562,7 @@ export async function dashboardView(ctx) {
   }
 
   function updateUrl() {
-    writeQuery({ days: days === 30 ? null : days, project: projectId || null }, { keep: true });
+    writeQuery({ days, project: projectId || null }, { keep: true });
   }
 
   outlet.querySelectorAll("[data-range]").forEach((btn) => {
@@ -622,10 +583,9 @@ export async function dashboardView(ctx) {
     load();
   });
 
-  outlet.querySelector("#dash-refresh").addEventListener("click", () => {
+  outlet.querySelector("#dash-refresh").addEventListener("click", async () => {
     store.invalidate("projects:all");
-    load();
-    toast("Dashboard refreshed", "success", { timeout: 1800 });
+    if(await load()) toast("Dashboard refreshed", "success", { timeout: 1800 });
   });
 
   await load();
