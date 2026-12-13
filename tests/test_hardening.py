@@ -8,6 +8,7 @@ from app.core.tools.nmap import NmapTool, _configuration_entries
 from app.core.tools.base import make_finding
 from app.core.tools.nuclei import NucleiTool
 from app.core.service_identity import normalize_service
+from app.core.evaluation import evaluate_finding, evaluate_summary
 
 
 class _Log:
@@ -117,6 +118,29 @@ def test_finding_contract_exposes_validation_metadata():
                            validation_method="read-only probe")
     assert finding["validation_status"] == "validated"
     assert finding["validation_method"] == "read-only probe"
+
+
+def test_evaluation_score_rewards_direct_evidence_without_claiming_exploitability():
+    observed = evaluate_finding({
+        "severity": "high", "confidence": "likely", "validation_status": "observed",
+        "evidence": "service banner observed",
+    })
+    validated = evaluate_finding({
+        "severity": "high", "confidence": "likely", "validation_status": "validated",
+        "validation_method": "safe Nmap NSE configuration check",
+        "evidence": "read-only probe reported signing is not required",
+    })
+    assert validated["risk_score"] > observed["risk_score"]
+    assert "direct safe verification" in validated["evaluation_reason"]
+    summary = evaluate_summary([observed, validated])
+    assert summary["validation_counts"]["validated"] == 1
+
+
+def test_nmap_safe_script_set_includes_protocol_specific_checks():
+    from app.core.tools.nmap import SAFE_NETWORK_SCRIPTS
+    assert "rdp-enum-encryption" in SAFE_NETWORK_SCRIPTS
+    assert "mongodb-info" in SAFE_NETWORK_SCRIPTS
+    assert "redis-info" in SAFE_NETWORK_SCRIPTS
 
 
 def test_authenticated_headers_are_passed_to_nuclei_but_redacted_in_command_log():

@@ -65,7 +65,7 @@ The milestone is not a claim of Nessus or Acunetix parity. The following work re
 - Add bounded UDP discovery and protocol-specific enumeration.
 - Normalize CPE/product/version evidence from Nmap, banners, and safe probes. **Canonical service aliases, product keys, raw evidence, and identity confidence are now persisted.**
 - Add curated checks for TLS, SMB, RDP, SSH, DNS, SNMP, FTP, databases, Redis, MongoDB, Elasticsearch, Docker, and Kubernetes. **The first safe NSE set now covers TLS ciphers, SSH algorithms, SMB signing/protocols, DNS recursion, anonymous FTP, HTTP methods, and SNMP inventory.**
-- Distinguish exposed service, configuration weakness, vulnerability indication, and verified vulnerability. **Findings now persist `validation_status` (`observed`, `correlated`, `validated`, or `not_applicable`) and `validation_method`.**
+- Distinguish exposed service, configuration weakness, vulnerability indication, and verified vulnerability. **Findings persist `validation_status` (`observed`, `correlated`, `validated`, or `not_applicable`) and `validation_method`; explicit safe NSE configuration evidence is marked validated while banner/CVE correlation remains correlated.**
 - Add safe verification probes with per-check rate limits and rollback-free behavior. **Nmap safe NSE checks, read-only HTTP probing, and tool-specific validation metadata are implemented; protocol-specific active validators remain a priority.**
 - Build a local vulnerable-lab corpus and expected-result fixtures.
 
@@ -82,8 +82,8 @@ The milestone is not a claim of Nessus or Acunetix parity. The following work re
 ### Phase E — Finding verification and risk
 
 - Build cross-tool deduplication and evidence-merging rules.
-- Add safe validators for high-value findings.
-- Add confidence calibration using evidence source and validation result.
+- Add safe validators for high-value findings. **The current safe Nmap set now includes TLS, SSH, SMB, DNS, FTP, SNMP, RDP, MongoDB, Redis and HTTP security checks; protocol-specific active validators remain the next depth item.**
+- Add confidence calibration using evidence source and validation result. **Evidence-v1 now calculates a bounded explainable risk score and exposes validation coverage in reports; it is a prioritization aid, not CVSS or proof of exploitability.**
 - Add false-positive workflows and analyst suppression reasons.
 - Add asset criticality, exposure, KEV, EPSS, CVSS, exploit-reference, and business-impact scoring.
 - Prevent partial scans from resolving untested findings.

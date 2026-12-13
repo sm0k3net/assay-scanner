@@ -687,6 +687,8 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
             "confidence_label": CONFIDENCE_LABEL[conf],
             "confidence_color": CONFIDENCE_COLOR[conf],
             "confidence_description": CONFIDENCE_DESCRIPTION[conf],
+            "validation_status": _clean_text(f.get("validation_status") or "observed", 30),
+            "validation_method": _clean_text(f.get("validation_method") or "", 180),
             "false_positive": false_positive,
             "cvss": f.get("cvss"),
             "cvss_display": _fmt_cvss(f.get("cvss")),
@@ -761,6 +763,23 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
     assessed_total = total - observation_total
     vuln_findings = [f for f in active_findings if f["confidence"] != "informational"]
     observations = [f for f in active_findings if f["confidence"] == "informational"]
+    validation_order = ("validated", "correlated", "observed", "not_applicable")
+    validation_counts = {key: 0 for key in validation_order}
+    for item in findings_view:
+        status_value = item["validation_status"]
+        validation_counts[status_value] = validation_counts.get(status_value, 0) + 1
+    validation_total = sum(validation_counts.values())
+    validation_evaluation = {
+        "version": "evidence-v1",
+        "counts": validation_counts,
+        "total": validation_total,
+        "validated_pct": (validation_counts["validated"] / validation_total * 100.0
+                           if validation_total else 0.0),
+        "direct_or_correlated_pct": (
+            (validation_counts["validated"] + validation_counts["correlated"])
+            / validation_total * 100.0 if validation_total else 0.0
+        ),
+    }
     # Keep the PDF readable: full narrative for the highest-priority findings,
     # compact register for the rest. CSV/report consumers still get everything.
     detailed_findings = vuln_findings[:10]
@@ -1173,6 +1192,7 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
         "all_counts": all_counts,
         "confidence_counts": confidence_counts,
         "confidence_rows": confidence_rows,
+        "validation_evaluation": validation_evaluation,
         "total": total,
         "false_positive_total": false_positive_total,
         "assessed_total": assessed_total,

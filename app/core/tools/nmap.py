@@ -45,7 +45,9 @@ MAX_SCRIPT_OUTPUT = 4000
 MAX_OTHER_SCRIPT_OUTPUT = 2000
 SAFE_NETWORK_SCRIPTS = (
     "vulners,ssl-enum-ciphers,ssh2-enum-algos,smb2-security-mode,"
-    "smb-protocols,dns-recursion,ftp-anon,http-methods,snmp-info"
+    "smb-protocols,dns-recursion,ftp-anon,http-methods,snmp-info,"
+    "ssl-poodle,ssl-ccs-injection,ssl-dh-params,rdp-enum-encryption,"
+    "mongodb-info,redis-info,http-security-headers"
 )
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
@@ -1122,7 +1124,7 @@ class NmapTool(BaseTool):
                                      "vendor-recommended secure configuration."),
                         refs=["https://nmap.org/nsedoc/"],
                         fingerprint=f"nmap:config:{host}:{port}:{entry['script']}",
-                        confidence="likely", validation_status="correlated",
+                        confidence="likely", validation_status="validated",
                         validation_method="safe Nmap NSE configuration check",
                     )
                     findings.append(finding)

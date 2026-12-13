@@ -151,6 +151,11 @@ and GraphQL locations, parses OpenAPI `paths` when available, and records API
 candidates/endpoints in the scope-step summary. No GraphQL query or state-changing
 API operation is submitted by discovery.
 
+The probe also extracts bounded JavaScript request references (`fetch`, common
+Axios calls, and URL literals) plus form/query parameter names. These become
+coverage metadata for later Nuclei, ZAP, ffuf, parameter-fuzzing, and SQLMap
+stages; JavaScript is not executed by the discovery probe.
+
 ### Authenticated web/API assessment
 
 An explicitly authorized scan may provide bounded `extra_headers` values such as
@@ -215,14 +220,24 @@ Assets are de-duplicated per project and host, services per port/protocol, with
 OS/version/owner/criticality/exposure. Missing patches come from two sources:
 
 - nmap `vulners` for exposed services (likely);
-- safe Nmap NSE configuration checks for TLS ciphers, SSH algorithms, SMB
-  signing/protocols, DNS recursion, anonymous FTP and HTTP methods;
+- safe Nmap NSE configuration checks for TLS ciphers and DH parameters, SSH
+  algorithms, SMB signing/protocols, DNS recursion, anonymous FTP, HTTP security
+  headers/methods, SNMP inventory, RDP encryption, MongoDB and Redis inventory;
 - read-only SSH package inventory correlated with OSV.dev advisories (confirmed,
   includes installed and fixed versions).
 
 EOL detection uses a curated table (`app/core/eol.py`) and never guesses unknown
 versions. Credentialed Linux coverage is shown in the scan and report; Windows
 WinRM credentialed scanning is a documented roadmap item.
+
+### Validation and evaluation
+
+Findings distinguish an observed condition, a correlated vulnerability indication,
+and a directly validated safe check. Each finding retains the validation method and
+evidence in the database and reports. Evidence-v1 calculates a bounded evaluation
+score using severity, confidence, validation strength, and retained evidence. It is
+for triage and prioritization only; it is not a replacement for CVSS, exploit
+execution, or analyst confirmation.
 
 ### Credentialed SSH (read-only)
 Project → Credentials stores SSH username/password or key (write-only secret,

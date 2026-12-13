@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .. import config, db
 from . import delta, runtime
+from .evaluation import evaluate_finding
 from .scanning import (CONFIDENCES, cancel_event, confidence_counts,
                        discovered_paths_count, load_scan_targets, severity_counts)
 from .targets import build_urls, parse_target
@@ -174,6 +175,20 @@ def _probe_web_urls(targets: list[ToolTarget], options: dict, logger: StepLogger
                         raw_links = re.findall(
                             r"(?:href|src|action)\s*=\s*[\"']([^\"'#]+)", body,
                             flags=re.I)
+                        raw_links.extend(re.findall(
+                            r"(?:fetch|axios\.(?:get|post|put|delete)|XMLHttpRequest|url\s*:?)\s*"
+                            r"(?:\(|=|:)\s*[\"']([^\"']+)", body, flags=re.I))
+                        parameter_matches = re.findall(
+                            r"(?:<input[^>]+name\s*=\s*[\"']([^\"']+)|"
+                            r"[?&]([A-Za-z_][A-Za-z0-9_.-]*)=|"
+                            r"(?:params|query|searchParams)\.append\s*\(\s*[\"']"
+                            r"([A-Za-z_][A-Za-z0-9_.-]*)",
+                            body, flags=re.I)
+                        params = shared.setdefault("web_parameters", [])
+                        for match in parameter_matches:
+                            for value in match:
+                                if value and value not in params and len(params) < 300:
+                                    params.append(value[:120])
                         for raw in raw_links:
                             candidate = urljoin(final, raw.strip())
                             parsed = urlsplit(candidate)
@@ -372,6 +387,11 @@ def _persist_findings(scan_id: str, project_id: str, findings: list[dict],
                     "nikto": "Nikto response observation",
                     "searchsploit": "ExploitDB correlation only",
                 }.get(tool_name, "")
+            evaluated = evaluate_finding(finding)
+            # Preserve an upstream intel score; otherwise persist the
+            # explainable evidence-based evaluation score.
+            if finding.get("risk_score") in (None, ""):
+                finding["risk_score"] = evaluated["risk_score"]
             fingerprint = _fingerprint(finding)
             if fingerprint in existing:
                 continue
@@ -611,7 +631,8 @@ def execute_scan(scan_id: str) -> None:
     started = time.monotonic()
     deadline = started + int(options.get("scan_timeout", config.SCAN_TIMEOUT))
     shared: dict = {"urls": [], "services": [], "technologies": [], "subdomains": [],
-                    "resolved_hosts": [], "web_endpoints": [], "api_endpoints": [],
+                    "resolved_hosts": [], "web_endpoints": [], "web_parameters": [],
+                    "api_endpoints": [],
                     "api_specs": []}
     targets: list[ToolTarget] = []
     cancel = cancel_event(scan_id)
@@ -693,6 +714,7 @@ def execute_scan(scan_id: str) -> None:
                    "web_endpoint_count": len(shared.get("web_endpoints") or []),
                    "api_endpoints": (shared.get("api_endpoints") or [])[:200],
                    "api_specs": (shared.get("api_specs") or [])[:50],
+                   "web_parameter_count": len(shared.get("web_parameters") or []),
                    "skipped": skipped_targets}
         # Canonicalize once more before tools consume the shared URL list.
         shared["urls"] = _canonical_web_urls(shared.get("urls") or [])
