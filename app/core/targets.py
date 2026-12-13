@@ -11,17 +11,20 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+
+import idna
 
 from .. import config
 
 DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)(?!-)[A-Za-z0-9_-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9_-]{1,63}(?<!-))*\.?$"
 )
-_HOST_ONLY = re.compile(r"^[A-Za-z0-9._:-]+$")
+BLOCKED_NAMES = {"metadata.google.internal", "metadata.goog"}
 BLOCKED_IPS = {
-    "0.0.0.0", "255.255.255.255", "169.254.169.254", "metadata.google.internal",
+    "0.0.0.0", "255.255.255.255", "169.254.169.254", "100.100.100.200", "192.0.0.192",
     "169.254.170.2", "fd00:ec2::254",
 }
 
@@ -60,18 +63,55 @@ class ParsedTarget:
         }
 
 
-def _norm_host(value: str) -> str:
-    return value.strip().lower().rstrip(".")
-
-
-def _is_loopback(host: str) -> bool:
+def _host(value: str) -> tuple[str, str | None]:
     try:
-        return ipaddress.ip_address(host).is_loopback
+        ip = ipaddress.ip_address(value)
     except ValueError:
-        return host in {"localhost", "localhost.localdomain"}
+        try:
+            host = idna.encode(value, uts46=True, std3_rules=True).decode().lower().removesuffix(".")
+        except idna.IDNAError:
+            return value, "invalid hostname"
+        if host in BLOCKED_NAMES:
+            return host, "blocked metadata hostname"
+        if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost"):
+            return host, None if config.ALLOW_LOCAL_TARGETS else "loopback targets are disabled"
+        if not DOMAIN_RE.fullmatch(host) or re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)", host.split(".")[-1]):
+            return host, "invalid or ambiguous numeric hostname"
+        return host, None
+    return str(ip), _ip_error(ip)
+
+
+def validated_addresses(host: str) -> list[str]:
+    """Check the entire answer set before the first connection."""
+    host, error = _host(host)
+    if error:
+        raise ValueError(error)
+    try:
+        return [str(ipaddress.ip_address(host))]
+    except ValueError:
+        pass
+    try:
+        answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("target resolution failed") from exc
+    addresses = []
+    for answer in answers:
+        ip = ipaddress.ip_address(answer[4][0])
+        error = _ip_error(ip)
+        if error:
+            raise ValueError(error)
+        if str(ip) not in addresses:
+            addresses.append(str(ip))
+    if not addresses:
+        raise ValueError("empty DNS answer")
+    return addresses
 
 
 def _ip_error(ip: ipaddress._BaseAddress) -> str | None:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.scope_id:
+            return "scoped IP addresses are disabled"
+        ip = ip.ipv4_mapped or ip
     if str(ip) in BLOCKED_IPS:
         return "target is a blocked metadata/reserved address"
     if ip.is_multicast:
@@ -144,6 +184,8 @@ def _expand_range(start: str, end: str, max_hosts: int) -> list[str]:
 def parse_target(raw: str, max_hosts: int | None = None) -> ParsedTarget:
     max_hosts = max_hosts or config.MAX_HOSTS
     original = (raw or "").strip()
+    if any(ord(c) < 32 or c.isspace() or c == chr(92) for c in original):
+        return ParsedTarget(original, "unknown", original, "", error="invalid target character")
     if not original:
         return ParsedTarget(original, "unknown", "", "", error="empty value")
 
@@ -163,15 +205,13 @@ def parse_target(raw: str, max_hosts: int | None = None) -> ParsedTarget:
             port = parts.port
         except ValueError:
             return ParsedTarget(original, "url", original, host, error="invalid port")
-        url = original if original.endswith("/") else original
-        err = None
-        if _HOST_ONLY.match(host):
-            try:
-                ip = ipaddress.ip_address(host)
-                err = _ip_error(ip)
-            except ValueError:
-                if not DOMAIN_RE.match(host):
-                    err = "invalid hostname in URL"
+        host, err = _host(host)
+        if port == 0 or parts.netloc.endswith(":") or "%" in parts.netloc:
+            err = "invalid URL authority"
+        netloc = f"[{host}]" if ":" in host else host
+        if port:
+            netloc += f":{port}"
+        url = parts._replace(netloc=netloc).geturl()
         return ParsedTarget(original, "url", url, host, port=port,
                             scheme=parts.scheme.lower(), url=url, error=err,
                             hosts=[host] if err is None else [])
@@ -231,20 +271,11 @@ def parse_target(raw: str, max_hosts: int | None = None) -> ParsedTarget:
         pass
 
     # Domain ---------------------------------------------------------------
-    host = _norm_host(value)
-    if host in {"localhost", "localhost.localdomain"}:
-        if not config.ALLOW_LOCAL_TARGETS:
-            return ParsedTarget(original, "domain", value, host,
-                                error="loopback targets are disabled on this instance")
-        return ParsedTarget(original, "domain", value, host, hosts=[host])
-    if host.startswith("www."):
-        host = host  # keep as given
-    if not DOMAIN_RE.match(host) or "." not in host:
-        return ParsedTarget(original, "domain", value, host,
-                            error="not a valid domain, IP, CIDR, range or URL")
-    if host.split(".")[-1].isdigit():
-        return ParsedTarget(original, "domain", value, host, error="invalid domain")
-    return ParsedTarget(original, "domain", value, host, hosts=[host])
+    host, error = _host(value)
+    if "." not in host and host != "localhost":
+        error = "not a valid domain, IP, CIDR, range or URL"
+    return ParsedTarget(original, "domain", host, host, error=error,
+                        hosts=[] if error else [host])
 
 
 def parse_many(values: list[str], max_hosts: int | None = None) -> list[ParsedTarget]:

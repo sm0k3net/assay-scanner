@@ -1,0 +1,31 @@
+{
+  "host": "finance.example.test",
+  "platform": "windows",
+  "product": "Windows Server",
+  "release": "2019",
+  "observed_at": "2025-01-01T12:00:00Z",
+  "complete": true,
+  "packages": [
+    {
+      "name": "Example Desktop",
+      "architecture": "x64",
+      "version": "3.2",
+      "update_version": "3.4",
+      "advisories": ["DEMO-001"],
+      "support_end": "2024-12-31",
+      "reference": "https://vendor.example.test/advisories/DEMO-001"
+    },
+    {"name": "Example Agent", "version": "8.1"}
+  ],
+  "baseline": {
+    "benchmark": "Internal workstation policy",
+    "revision": "2025.1",
+    "profile": "Managed desktop",
+    "expected_rules": 4,
+    "checks": [
+      {"rule": "LOG-01", "title": "Audit policy enabled", "expected": true, "actual": true, "evidence": "Policy export, record 15"},
+      {"rule": "ENC-01", "title": "Disk encryption enabled", "expected": true, "actual": false, "evidence": "Device management report, row 4"},
+      {"rule": "USB-01", "title": "Removable storage", "applicable": false, "evidence": "No removable storage interface"}
+    ]
+  }
+}

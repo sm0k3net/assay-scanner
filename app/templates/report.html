@@ -228,6 +228,11 @@
   </div>
 
   <p class="lead">{{ narrative.paragraphs[0] }}</p>
+  <div class="review-strip">
+    <b>Evidence review</b> &nbsp; {{ assurance.complete }} / {{ assurance.total }} tool runs complete
+    &nbsp; · &nbsp; {{ assurance.validated }} / {{ assurance.active }} active findings validated
+    &nbsp; · &nbsp; {{ authenticated_assets }} authenticated assets
+  </div>
 
   <div class="kpi-grid">
     <div class="kpi">
@@ -585,6 +590,16 @@
     </tbody>
   </table>
 
+  {% if assurance.gaps %}
+  <h3 class="block-title">Coverage gaps</h3>
+  <p>Keep earlier findings open for affected checks. Verify the missing evidence before closing remediation.</p>
+  <table><thead><tr><th>Tool</th><th>Result</th><th>Follow-up</th></tr></thead><tbody>
+    {% for s in assurance.gaps %}
+    <tr><td>{{ s.tool }}</td><td>{{ s.status_label }}{% if s.failures %} · {{ s.failures }} failures{% endif %}</td>
+    <td>{% if s.timed_out %}Review timeout and collection logs.{% elif s.status == 'skipped' %}Check prerequisites and scope.{% else %}Check logs and reconcile incomplete results.{% endif %}</td></tr>
+    {% endfor %}
+  </tbody></table>
+  {% endif %}
   <h3 class="block-title">Tools actually executed &amp; coverage</h3>
   {% if tool_rows %}
   <table class="data-table coverage-table">
@@ -636,13 +651,12 @@
     <div class="credential-bar"><span style="width: {{ credential_coverage.coverage_pct }}%;"></span></div>
     <p class="credential-note">
       {% if credential_coverage.authenticated %}
-      Package inventory and OS release were read over SSH without sudo, writes or file reads
-      outside the approved command set. This gives direct evidence for installed versions on
-      the hosts below; hosts without a successful session remain banner-only.
+      The SSH session succeeded on the listed hosts. Check the package counts and coverage
+      gaps below before relying on individual observations. A session alone establishes
+      neither a complete inventory nor compliance.
       {% elif credential_coverage.configured %}
-      A credential exists for this project, but no successful authenticated session is recorded
-      in the scan steps. Installed package versions, missing OS patches and local hardening
-      therefore cannot verify — patch statements elsewhere in this report are advisory matches.
+      The configured credential produced no verified session. Installed versions, missing
+      OS patches and local hardening remain unverified.
       {% else %}
       All checks were performed unauthenticated. This report cannot verify installed package
       versions, missing OS patches or local configuration hardening; patch and EOL statements
@@ -667,7 +681,7 @@
         <td class="col-auth"><span class="kind-badge">{{ c.auth_type }}</span></td>
         <td class="mono-sm">{{ c.target }}</td>
         <td class="col-port">{{ c.port }}</td>
-        <td class="col-state">{% if c.used %}<span class="state state-ok">In use</span>{% else %}<span class="state state-empty">Available</span>{% endif %}</td>
+        <td class="col-state">{% if c.used %}<span class="state state-ok">In use</span>{% else %}<span class="state state-empty">Unverified</span>{% endif %}</td>
         <td class="col-dur">{{ c.last_used_at }}</td>
       </tr>
       {% endfor %}

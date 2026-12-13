@@ -64,6 +64,7 @@ export async function request(path, { method = "GET", body, timeout = DEFAULT_TI
     throw apiError;
   }
   clearTimeout(timer);
+  if (response.status === 401) window.location.reload();
   emitStatus(true);
 
   let data = null;

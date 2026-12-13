@@ -12,7 +12,7 @@ import {
 
 const SCAN_STATUSES = ["running", "completed", "partial", "failed", "queued", "cancelled"];
 const PROFILE_OPTIONS = ["quick", "standard", "deep", "custom"];
-const DATE_OPTIONS = [["", "Any time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
+const DATE_OPTIONS = [["", "Any time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last 365 days"]];
 const PHASE_LABEL = {
   "pre-engagement": "Pre-Engagement", discovery: "Discovery", enumeration: "Enumeration",
   "vulnerability-analysis": "Vulnerability Analysis", "verification-exploitation": "Exploits Suggesting",

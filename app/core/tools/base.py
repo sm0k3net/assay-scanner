@@ -271,15 +271,19 @@ def web_urls(ctx: ToolContext) -> list[str]:
     ``https://host`` and ``https://host:443`` are the same origin and must not
     be scanned twice (see ``app/core/urlutils.py``).
     """
-    from ..urlutils import dedupe_urls
+    from ..urlutils import canonical_origin, dedupe_urls
 
+    from ..targets import parse_target
+
+    hosts = {target.host.lower() for target in ctx.targets if not target.url}
+    origins = {canonical_origin(target.url) for target in ctx.targets if target.url}
     urls: list[str] = []
-    shared = ctx.shared.get("urls")
-    if isinstance(shared, (list, tuple)):
-        urls.extend(str(url) for url in shared if url)
-    for t in ctx.targets:
-        if t.url:
-            urls.append(t.url)
+    for url in ctx.shared.get("urls") or []:
+        parsed = parse_target(str(url))
+        if parsed.valid and parsed.url and (
+                parsed.host in hosts or canonical_origin(parsed.url) in origins):
+            urls.append(parsed.url)
+    urls.extend(t.url for t in ctx.targets if t.url)
     return dedupe_urls(urls)
 
 

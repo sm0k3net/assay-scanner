@@ -83,6 +83,20 @@ CREATE TABLE IF NOT EXISTS asset_services (
     banner TEXT DEFAULT '', cpe TEXT DEFAULT '[]', state TEXT DEFAULT 'open',
     first_seen TEXT, last_seen TEXT, UNIQUE(asset_id, port, protocol)
 );
+CREATE TABLE IF NOT EXISTS inventory_history (
+    id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, source TEXT NOT NULL, observed TEXT NOT NULL,
+    scan_id TEXT, digest TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(asset_id,scan_id)
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_history ON inventory_history(asset_id,source,observed DESC);
+CREATE INDEX IF NOT EXISTS idx_inventory_scan ON inventory_history(scan_id);
+CREATE TRIGGER IF NOT EXISTS purge_asset_history AFTER DELETE ON assets
+BEGIN
+    DELETE FROM inventory_history WHERE asset_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS purge_scan_history AFTER DELETE ON scans
+BEGIN
+    DELETE FROM inventory_history WHERE scan_id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS credentials (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT, protocol TEXT DEFAULT 'ssh',
     username TEXT, auth_type TEXT DEFAULT 'password', secret_enc TEXT DEFAULT '',
@@ -205,6 +219,9 @@ def init_db() -> None:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive migrations for databases created by earlier versions."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+    if "approval" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
+        conn.execute("ALTER TABLE schedules ADD COLUMN approval TEXT")
+        conn.execute("UPDATE schedules SET enabled=0, next_run_at=NULL")
     scan_target_cols = {r[1] for r in conn.execute("PRAGMA table_info(scan_targets)")}
     for column, ddl in (("snapshot_value", "TEXT DEFAULT ''"),
                         ("snapshot_kind", "TEXT DEFAULT ''"),

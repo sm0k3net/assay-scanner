@@ -727,12 +727,12 @@ class FfufTool(BaseTool):
             origin_items = list(origins.items())[:max_urls]
 
             budget = ctx.timeout(600)
-            configured = str(ctx.tool_opt("wordlist", config.DEFAULT_DIR_WORDLIST) or "").strip()
+            configured = config.DEFAULT_DIR_WORDLIST
             threads = _int(ctx.tool_opt("threads", 40), 40) or 40
             rate = _int(ctx.tool_opt("rate", config.DEFAULT_RATE), config.DEFAULT_RATE)
             request_timeout = max(3, _int(ctx.tool_opt("request_timeout", 10), 10))
             autocalibrate = bool(ctx.tool_opt("autocalibrate", True))
-            follow = bool(ctx.tool_opt("follow_redirects", False))
+            follow = False
             extra_headers = ctx.tool_opt("extra_headers", []) or []
             extensions = str(ctx.tool_opt("extensions", "") or "").strip()
             recursion = bool(ctx.tool_opt("recursion", False))

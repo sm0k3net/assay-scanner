@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Inventory review · {{ asset.host }}</title>
+<style>
+@page{size:A4 landscape;margin:16mm}
+body{max-width:1100px;margin:4vw auto;padding:0 3%;font:15px/1.5 system-ui,sans-serif;color:#183247;overflow-wrap:anywhere}
+header{border-top:6px solid #087d77;padding-top:15px}strong,small{color:#116761}h1{font-size:2.3em;line-height:1.15;margin:14px 0}
+h2{margin:2em 0 .4em;break-after:avoid}aside{background:#eff7f6;border-left:4px solid #07837c;padding:16px;margin:20px 0}
+table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:.91em}th{text-align:left;background:#163749;color:white}td,th{padding:9px;vertical-align:top;border-bottom:1px solid #cfdbdf}tr{break-inside:avoid}
+.fail,.expired{color:#a43b16;font-weight:bold}.pass{color:#087368}footer{margin-top:24px;color:#516c79;font-size:.85em}
+@media print{body{font-size:10pt;margin:0;padding:0}th{color:#132f42;background:white;border-top:2px solid #183247}}
+</style>
+<header><strong>ASSAY &nbsp; / &nbsp; SOFTWARE INVENTORY</strong>
+<h1>{{ asset.host }}</h1>{{ s.product }} {{ s.release }} · {{ s.platform }} · {{ asset.owner or 'Owner unassigned' }}
+<br>Observed {{ s.observed_at }} · {{ s.source }} · {{ 'Complete list' if s.complete else 'Partial list' }} · {{ s.age_days }} days old</header>
+<aside><b>{{ s.count }} packages</b> &nbsp; / &nbsp; {{ s.totals.updates }} offered updates &nbsp; / &nbsp;
+{{ s.totals.advisory_matches }} with advisories &nbsp; / &nbsp; {{ s.totals.past_support }} at or past support end &nbsp; / &nbsp; {{ s.totals.unknown_support }} without support dates</aside>
+<b>OS support</b> · {{ s.os_support.state }} {% if s.os_support.end %} · {{ s.os_support.end }} · {{ s.os_support.source }}{% endif %}
+<p>Verify product edition, vendor backports and extended coverage before scheduling changes. Dates and advisories supplied by management require source review. Missing entries leave exposure unknown.</p>
+{% set b = s.baseline %}
+{% if b %}
+<h2>Configuration review</h2>
+<b>{{ b.benchmark }} · {{ b.revision }} / {{ b.profile }}</b>
+<p>{{ b.assessed }} of {{ b.expected }} assessed · {{ b.failed }} failed · {{ b.passed }} passed · {{ b.unknown }} unknown (including omitted rules) · {{ b.excluded }} excluded</p>
+<p>Review failed comparisons and collect missing evidence. These results compare submitted values only. Benchmark selection and completeness are operator supplied.</p>
+<table><thead><tr><th>Rule</th><th>Expected</th><th>Observed</th><th>Result</th><th>Evidence or exception</th></tr></thead><tbody>
+{% for c in b.checks|sort(attribute='result') %}<tr><td>{{ c.rule }} · {{ c.title }}</td><td>{{ c.expected if c.expected is not none else '—' }}</td><td>{{ c.actual if c.actual is not none else '—' }}</td><td class="{{ c.result }}">{{ c.result }}</td><td>{{ c.evidence or 'Missing' }}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+<h2>Software register</h2>
+{% if s.previous %}<p>Since {{ s.previous }} · {{ s.totals.added }} added · {{ s.totals.changed }} version changes · {{ s.removed|length }} removed</p>
+{% else %}<p>Change tracking requires two consecutive complete lists for this platform and source.</p>{% endif %}
+<table><thead><tr><th>Package / architecture</th><th>Version</th><th>Change</th><th>Offered update</th><th>Support end</th><th>Advisories / source</th></tr></thead><tbody>
+{% for p in s.packages %}<tr><td>{{ p.name }}<br><small>{{ p.architecture }}</small></td><td>{{ p.version }}</td><td>{{ p.change }}{% if p.change == 'changed' %} from {{ p.previous_version }}{% endif %}</td><td>{{ p.update_version or '—' }}</td><td class="{{ 'expired' if p.past_support else '' }}">{{ p.support_end or 'Unknown' }}</td><td>{{ p.advisories|join(', ') }}<br>{{ p.reference or '—' }}</td></tr>{% endfor %}
+{% for p in s.removed %}<tr><td>{{ p.name }} · {{ p.architecture }}</td><td>{{ p.version }}</td><td colspan="4">Removed</td></tr>{% endfor %}
+</tbody></table><footer>Generated {{ generated }} · {{ s.id }} · SHA-256 of normalized input<br>{{ s.digest }}</footer></html>

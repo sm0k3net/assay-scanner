@@ -35,12 +35,12 @@ def _text(value: Any, limit: int = 8000) -> str:
 
 def evidence_quality(finding: dict[str, Any]) -> tuple[float, str]:
     """Return an explainable evidence multiplier and short reason."""
-    evidence = _text(finding.get("evidence"))
+    evidence = _text(finding.get("evidence")).strip()
     method = _text(finding.get("validation_method"), 500)
     status = str(finding.get("validation_status") or "observed")
     direct_markers = ("read-only", "safe nmap", "http response", "matcher",
                       "confirmation output", "package inventory", "direct probe")
-    if status == "validated" and any(marker in evidence or marker in method
+    if status == "validated" and evidence and any(marker in method
                                      for marker in direct_markers):
         return 1.0, "direct safe verification evidence"
     if status == "validated":
@@ -55,19 +55,22 @@ def evidence_quality(finding: dict[str, Any]) -> tuple[float, str]:
 def evaluate_finding(finding: dict[str, Any]) -> dict[str, Any]:
     """Annotate a finding with bounded evaluation metadata and risk_score.
 
-    Existing explicit validation status is preserved. Evaluation only fills a
-    missing status and computes a score; it never upgrades a banner correlation
-    into a verified vulnerability.
+    Validation requires retained evidence and an explicit method. Correlation
+    and unsubstantiated adapter assertions cannot establish confirmation.
     """
     result = dict(finding)
-    status = str(result.get("validation_status") or "observed")
+    status = result.get("validation_status")
     if status not in VALIDATION_RANK:
         status = "observed"
-        result["validation_status"] = status
-    confidence = str(result.get("confidence") or "likely")
+    confidence = result.get("confidence")
     if confidence not in CONFIDENCE_FACTOR:
         confidence = "likely"
-        result["confidence"] = confidence
+    if status == "validated" and not (str(result.get("evidence") or "").strip()
+                                      and str(result.get("validation_method") or "").strip()):
+        status = "observed"
+    if status != "validated" and confidence == "confirmed":
+        confidence = "likely"
+    result.update(validation_status=status, confidence=confidence)
     severity = str(result.get("severity") or "info").lower()
     base = SEVERITY_WEIGHT.get(severity, SEVERITY_WEIGHT["info"])
     quality, reason = evidence_quality(result)
@@ -75,7 +78,7 @@ def evaluate_finding(finding: dict[str, Any]) -> dict[str, Any]:
                                       * CONFIDENCE_FACTOR[confidence] * quality)), 1)
     result["risk_score"] = score
     result["evaluation_reason"] = reason
-    result["evaluation_version"] = "evidence-v1"
+    result["evaluation_version"] = "evidence-v2"
     return result
 
 
@@ -90,7 +93,7 @@ def evaluate_summary(findings: list[dict[str, Any]]) -> dict[str, Any]:
         confidence[item["confidence"]] += 1
         scores.append(float(item["risk_score"]))
     return {
-        "version": "evidence-v1",
+        "version": "evidence-v2",
         "validation_counts": statuses,
         "confidence_counts": confidence,
         "evaluated_findings": len(scores),

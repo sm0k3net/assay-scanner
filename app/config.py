@@ -60,10 +60,10 @@ SCHEDULER_INTERVAL = max(5, int(_env("SCHEDULER_INTERVAL", "30")))
 SCHEDULER_TICK_TIMEOUT = 5.0
 
 # Fernet key for SSH credentials at rest (created 0600 on first use).
-CREDENTIAL_KEY_PATH = DATA_DIR / ".credential_key"
+CREDENTIAL_KEY_PATH = Path(_env("CREDENTIAL_KEY_PATH", DATA_DIR / ".credential_key"))
 
 # For local/lab scans, loopback targets are permitted. Set to 0 to refuse them.
-ALLOW_LOCAL_TARGETS = _env("ALLOW_LOCAL", "1") != "0"
+ALLOW_LOCAL_TARGETS = _env("ALLOW_LOCAL", "0") != "0"
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 SEVERITY_WEIGHT = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
@@ -107,3 +107,34 @@ PROFILES = {
 def ensure_dirs() -> None:
     for path in (DATA_DIR, SCANS_DIR, REPORTS_DIR, ARTIFACTS_DIR, WORDLIST_DIR):
         path.mkdir(parents=True, exist_ok=True)
+
+
+ALLOWED_HOSTS = frozenset(
+    host.strip().lower() for host in
+    _env("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if host.strip()
+)
+
+
+def load_api_key() -> str:
+    """Publish a complete key atomically, even with concurrent startups."""
+    import secrets
+    import tempfile
+
+    if API_KEY:
+        return API_KEY
+    path = DATA_DIR / ".api_key"
+    if not path.exists():
+        with tempfile.NamedTemporaryFile(dir=DATA_DIR, delete=False) as tmp:
+            tmp.write(secrets.token_urlsafe(32).encode())
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(tmp.name)
+    if path.is_symlink() or path.stat().st_mode & 0o077:
+        raise RuntimeError("Require a private .api_key file (chmod 600)")
+    key = path.read_text().strip()
+    if not key:
+        raise RuntimeError("Empty API key file")
+    return key

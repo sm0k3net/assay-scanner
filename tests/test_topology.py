@@ -180,7 +180,7 @@ def _seed() -> None:
 @pytest.fixture(scope="module")
 def client():
     _seed()
-    with TestClient(app) as test_client:
+    with TestClient(app, headers={"X-API-Key": "test-only-key"}) as test_client:
         yield test_client
 
 

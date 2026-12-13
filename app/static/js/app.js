@@ -89,7 +89,8 @@ function openSidebar() {
   document.body.classList.add("sidebar-open");
   backdrop.hidden = false;
   menuButton.setAttribute("aria-expanded", "true");
-  sidebar.querySelector(".nav-item")?.focus({ preventScroll: true });
+  mobileMore?.setAttribute("aria-expanded", "true");
+  sidebar.querySelector(".nav-item.active")?.focus({ preventScroll: true });
 }
 
 function closeSidebar() {
@@ -97,6 +98,7 @@ function closeSidebar() {
   document.body.classList.remove("sidebar-open");
   backdrop.hidden = true;
   menuButton.setAttribute("aria-expanded", "false");
+  mobileMore?.setAttribute("aria-expanded", "false");
 }
 
 menuButton.addEventListener("click", () => {
@@ -126,7 +128,12 @@ function quickItems(query) {
       { label: "System status", hint: "DB, executor, feeds", href: "/status", icon: "activity" },
     ];
   }
+  const sections = [...sidebar.querySelectorAll("[data-nav]")]
+    .filter(link => link.querySelector("span").textContent.toLowerCase().includes(q.toLowerCase()))
+    .map(link => ({ label: link.querySelector("span").textContent, hint: "Go to section",
+                    href: link.hash.slice(1), icon: "arrowRight" }));
   return [
+    ...sections,
     { label: `Findings matching “${q}”`, hint: "Name, host, CVE, evidence", href: `/findings?q=${qs}`, icon: "bug" },
     { label: `Assets matching “${q}”`, hint: "Host, OS, service", href: `/assets?q=${qs}`, icon: "server" },
     { label: `Scans matching “${q}”`, hint: "Name and project", href: `/scans?q=${qs}`, icon: "radar" },
@@ -193,7 +200,9 @@ searchForm.addEventListener("submit", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+  const shortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+  if (!shortcut && (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey)) return;
+  if (!searchInput.getClientRects().length) return;
   const active = document.activeElement;
   const tag = active?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active?.isContentEditable) return;

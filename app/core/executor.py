@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+from collections import deque
 import queue
 import re
 import signal
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -27,22 +29,29 @@ class ExecResult:
     timed_out: bool = False
     cancelled: bool = False
     error: str = ""
+    stderr: str = ""
+    truncated: bool = False
 
     @property
     def ok(self) -> bool:
         return self.exit_code == 0 and not self.timed_out and not self.cancelled
 
 
-def _drain(stream, sink: "queue.Queue[str | None]") -> None:
+def _drain(stream, sink, channel, stopped):
+    def publish(value):
+        while not stopped.is_set():
+            try:
+                sink.put((channel, value), timeout=0.2)
+                return
+            except queue.Full:
+                continue
+
     try:
-        for line in iter(stream.readline, ""):
-            sink.put(line)
+        with stream:
+            while not stopped.is_set() and (chunk := stream.readline(65536)):
+                publish(chunk)
     finally:
-        sink.put(None)
-        try:
-            stream.close()
-        except Exception:
-            pass
+        publish(None)
 
 
 class BaseBackend:
@@ -79,11 +88,13 @@ class HostBackend(BaseBackend):
     def run(self, argv, timeout, on_line=None, stdin=None, env=None, cwd=None,
             should_cancel=None) -> ExecResult:
         started = time.monotonic()
-        run_env = {**os.environ, **(env or {})}
+        allowed = {"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"}
+        run_env = {k: v for k, v in os.environ.items() if k in allowed}
+        run_env.update(env or {})
         try:
             proc = subprocess.Popen(
                 list(argv), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                 errors="replace", env=run_env, cwd=cwd, start_new_session=True,
             )
         except FileNotFoundError as exc:
@@ -119,6 +130,24 @@ class HostBackend(BaseBackend):
             return False
 
 
+# Executed inside the container. Only signal a group led by our tagged
+# timeout process. Re-check membership before escalation to avoid PID reuse.
+_STOP_JOB = r"""
+import os, pathlib, signal, sys, time
+tag = sys.argv[1].encode()
+for sig in (signal.SIGTERM, signal.SIGKILL):
+    for path in pathlib.Path("/proc").glob("[0-9]*/environ"):
+        pid = int(path.parent.name)
+        try:
+            if pid > 1 and os.getpgid(pid) == pid and tag in path.read_bytes().split(b"\0"):
+                os.killpg(pid, sig)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    if sig == signal.SIGTERM:
+        time.sleep(0.5)
+"""
+
+
 class DockerBackend(BaseBackend):
     name = "docker"
 
@@ -126,13 +155,17 @@ class DockerBackend(BaseBackend):
         self.container = container or config.DOCKER_CONTAINER
         self._bin_cache: dict[str, bool] = {}
         self._running: bool | None = None
+        self._checked = 0.0
 
     def _docker(self) -> str | None:
         return shutil.which("docker")
 
     def running(self) -> bool:
-        if self._running is not None:
+        now = time.monotonic()
+        if self._running is not None and now - self._checked < 5:
             return self._running
+        self._checked = now
+        self._bin_cache.clear()
         docker = self._docker()
         if not docker:
             self._running = False
@@ -171,17 +204,19 @@ class DockerBackend(BaseBackend):
         docker = self._docker()
         if not docker or not self.running():
             return ExecResult(exit_code=127, error="docker container is not running")
-        script = shlex.join(list(argv))
-        if env:
-            exports = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in env.items())
-            script = f"export {exports}; {script}"
+        # Give every execution its own process group and independent deadline.
+        # Cancellation can then address this job without stopping a shared container.
+        tag = "ASSAY_JOB=" + secrets.token_hex(24)
+        cmd = [docker, "exec", "-i", "-e", tag]
         if cwd:
-            script = f"cd {shlex.quote(cwd)} && {script}"
-        cmd = [docker, "exec", "-i", self.container, "/bin/sh", "-c", script]
+            cmd.extend(["-w", cwd])
+        for key, value in (env or {}).items():
+            cmd.extend(["-e", f"{key}={value}"])
+        cmd.extend([self.container, "timeout", "--kill-after=3s", f"{max(1, timeout)}s", *argv])
         try:
             proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                 errors="replace", start_new_session=True,
             )
         except Exception as exc:  # pragma: no cover - defensive
@@ -192,7 +227,19 @@ class DockerBackend(BaseBackend):
                 proc.stdin.close()
             except Exception:
                 pass
-        return _pump(proc, started, timeout, on_line, should_cancel)
+        result = _pump(proc, started, timeout, on_line, should_cancel)
+        if result.exit_code == 124:
+            result.timed_out = True
+        if result.cancelled or result.timed_out:
+            try:
+                cleanup = subprocess.run(
+                    [docker, "exec", self.container, "python3", "-c", _STOP_JOB, tag],
+                    capture_output=True, timeout=8)
+                if cleanup.returncode:
+                    result.error = "Container cleanup failed; check running processes"
+            except (OSError, subprocess.TimeoutExpired):
+                result.error = "Container cleanup unconfirmed"
+        return result
 
     def write_bytes(self, path: str, data: bytes) -> None:
         docker = self._docker()
@@ -345,27 +392,45 @@ class ExecutorManager:
 
 def _pump(proc: subprocess.Popen, started: float, timeout: int,
           on_line: LineCallback | None, should_cancel=None) -> ExecResult:
-    sink: queue.Queue[str | None] = queue.Queue()
-    reader = threading.Thread(target=_drain, args=(proc.stdout, sink), daemon=True)
-    reader.start()
-    chunks: list[str] = []
+    sink = queue.Queue(maxsize=128)
+    stopped = threading.Event()
+    for channel, stream in enumerate((proc.stdout, proc.stderr)):
+        threading.Thread(target=_drain, args=(stream, sink, channel, stopped), daemon=True).start()
+    pending = 2
+    chunks = []
+    tail = deque()
+    tail_size = 0
+    diagnostic = ""
     size = 0
+    truncated = False
     timed_out = False
     cancelled = False
     try:
         while True:
             try:
-                line = sink.get(timeout=0.2)
+                channel, line = sink.get(timeout=0.2)
             except queue.Empty:
-                line = ""
+                channel, line = 0, ""
             if line is None:
-                break
-            if line:
-                chunks.append(line)
-                size += len(line)
-                if size > 4_000_000:
-                    del chunks[: len(chunks) // 2]
-                    size = sum(len(c) for c in chunks)
+                pending -= 1
+            elif line:
+                if channel:
+                    diagnostic = (diagnostic + line)[-64000:]
+                elif not truncated:
+                    size += len(line)
+                    if size > 4_000_000:
+                        output = "".join(chunks) + line
+                        chunks = [output[:2_000_000]]
+                        tail.extend(output[i:i + 65536] for i in range(len(output) - 2_000_000, len(output), 65536))
+                        tail_size = 2_000_000
+                        truncated = True
+                    else:
+                        chunks.append(line)
+                else:
+                    tail.append(line)
+                    tail_size += len(line)
+                    while tail_size - len(tail[0]) >= 2_000_000:
+                        tail_size -= len(tail.popleft())
                 if on_line is not None:
                     try:
                         if on_line(line.rstrip("\n")) is False:
@@ -383,9 +448,10 @@ def _pump(proc: subprocess.Popen, started: float, timeout: int,
             if time.monotonic() - started > timeout:
                 timed_out = True
                 break
-            if proc.poll() is not None and sink.empty():
+            if not pending and proc.poll() is not None:
                 break
     finally:
+        stopped.set()
         if timed_out or cancelled:
             _terminate(proc)
         try:
@@ -393,10 +459,13 @@ def _pump(proc: subprocess.Popen, started: float, timeout: int,
         except Exception:
             _terminate(proc)
     duration = time.monotonic() - started
-    output = "".join(chunks)
+    if truncated:
+        output = chunks[0] + "\n[output truncated]\n" + "".join(tail)[-2_000_000:]
+    else:
+        output = "".join(chunks)
     return ExecResult(exit_code=proc.returncode if proc.returncode is not None else -1,
                       output=output, duration=duration, timed_out=timed_out,
-                      cancelled=cancelled)
+                      cancelled=cancelled, stderr=diagnostic, truncated=truncated)
 
 
 def _terminate(proc: subprocess.Popen) -> None:

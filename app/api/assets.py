@@ -1,7 +1,14 @@
 """Asset inventory API (v3): filters, facets, detail and scan asset view."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import HTMLResponse
+from jinja2 import Environment, FileSystemLoader
+
+from ..core import inventory
 
 from .. import config, db
 from ..models import AssetUpdate
@@ -213,6 +220,10 @@ def get_asset(asset_id: str):
         (row["project_id"], asset_id, row["host"]))
     by_asset, by_host = _finding_buckets([row["project_id"]])
     asset = serialize_asset(row, by_asset, by_host)
+    today = datetime.now(timezone.utc).date()
+    asset["os_support"] = inventory.lifecycle(asset["os_name"], asset["os_version"], today)
+    for service in services:
+        service["support"] = inventory.lifecycle(service["product"], service["version"], today)
     asset["services"] = services
     asset["findings"] = [serialize_finding(item) for item in findings_rows]
     return asset
@@ -305,3 +316,73 @@ def scan_assets(scan_id: str) -> dict:
     by_asset, by_host = _finding_buckets([project_id])
     items = [serialize_asset(row, by_asset, by_host) for row in rows]
     return {"scan_id": scan_id, "project_id": project_id, "items": items, "total": len(items)}
+
+
+@router.post("/assets/{asset_id}/inventory")
+def add_inventory(asset_id: str, snapshot: inventory.Snapshot):
+    """Import normalized management evidence. The API key identifies the operator only."""
+    asset = _asset_row(asset_id)
+    try:
+        return {"id": inventory.save(asset, snapshot)}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/assets/{asset_id}/inventory")
+def get_inventory(asset_id: str, source: Literal["management", "ssh"] = "management",
+                  q: str = Query("", max_length=200), limit: int = Query(100, ge=1, le=500),
+                  offset: int = Query(0, ge=0),
+                  view: Literal["all", "updates", "advisories", "expired", "changes"] = "all"):
+    """Read the latest source-specific snapshot, its baseline and software changes."""
+    _asset_row(asset_id)
+    data = inventory.current(asset_id, source)
+    if not data:
+        return {"snapshot": None, "items": [], "total": 0}
+    items = data.pop("packages")
+    removed = data.pop("removed")
+    data["totals"]["removed"] = len(removed)
+    if view == "changes":
+        items = [p for p in items if p["change"] in {"added", "changed"}]
+        items.extend(dict(p, change="removed") for p in removed)
+    elif view != "all":
+        field = {"updates": "update_version", "advisories": "advisories", "expired": "past_support"}[view]
+        items = [p for p in items if p[field]]
+    if q:
+        items = [p for p in items if q.casefold() in (p["name"] + " " + p["version"] +
+                                                      " " + " ".join(p["advisories"])).casefold()]
+    return {"snapshot": data, "items": items[offset:offset + limit], "total": len(items)}
+
+
+@router.get("/projects/{project_id}/inventory")
+def monitor(project_id: str, stale_days: int = Query(7, ge=1, le=3650)):
+    """Freshness of the last package observation, including assets with no history."""
+    if not db.query_one("SELECT id FROM projects WHERE id=?", (project_id,)):
+        raise HTTPException(404, "project not found")
+    rows = db.query("""SELECT a.id,a.host,a.owner,a.last_seen,
+             (SELECT MAX(observed) FROM inventory_history h WHERE h.asset_id=a.id
+              AND json_array_length(h.payload,'$.packages')>0) AS collected
+             FROM assets a WHERE project_id=? ORDER BY collected,a.host""", (project_id,))
+    now = datetime.now(timezone.utc)
+    counts = {"missing": 0, "stale": 0, "recent": 0}
+    for row in rows:
+        stamp = row["collected"]
+        age = (now - datetime.fromisoformat(stamp)).days if stamp else None
+        state = "missing" if age is None else "stale" if age >= stale_days else "recent"
+        row.update(state=state, age_days=age)
+        counts[state] += 1
+    return {"items": rows, "counts": counts, "stale_days": stale_days}
+
+
+@router.get("/assets/{asset_id}/inventory/report", response_class=HTMLResponse)
+def inventory_report(asset_id: str, source: Literal["management", "ssh"] = "management"):
+    """Download a self-contained, printable inventory review."""
+    asset = _asset_row(asset_id)
+    data = inventory.current(asset_id, source)
+    if not data:
+        raise HTTPException(404, "No inventory for this source")
+    env = Environment(loader=FileSystemLoader(config.BASE_DIR / "app" / "templates"), autoescape=True)
+    html = env.get_template("inventory.html").render(asset=asset, s=data, generated=db.now())
+    return HTMLResponse(html, headers={
+        "Content-Disposition": f'attachment; filename="inventory-{data["id"]}.html"',
+        "Cache-Control": "no-store",
+    })

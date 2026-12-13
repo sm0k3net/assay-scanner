@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 
 from .. import config, db
-from ..models import Authorization, ScanCreate
+from ..models import Authorization, ScanCreate, ScheduleCreate
 from . import scanning
 
 _thread: threading.Thread | None = None
@@ -66,7 +66,7 @@ def serialize(row: dict) -> dict:
         "name": row.get("name") or "", "profile": row.get("profile") or "standard",
         "target_ids": db.loads(row.get("target_ids"), []),
         "tools": db.loads(row.get("tools"), []),
-        "options": db.loads(row.get("options"), {}),
+        "options": scanning.public_options(db.loads(row.get("options"), {})),
         "interval_hours": int(row.get("interval_hours") or 24),
         "enabled": enabled,
         "last_run_at": row.get("last_run_at"), "next_run_at": row.get("next_run_at"),
@@ -128,6 +128,18 @@ def _interval(value) -> int:
 # --------------------------------------------------------------------- CRUD
 
 
+def _approval(project_id, ids, authorization):
+    if not authorization or not authorization.confirmed:
+        raise ValueError("Confirm recurring authorization before saving this scope")
+    rows = db.query("SELECT id, value FROM targets WHERE project_id = ?", (project_id,))
+    scope = {record["id"]: record["value"] for record in rows if not ids or record["id"] in ids}
+    if not scope or (ids and set(scope) != set(ids)):
+        raise ValueError("Select valid project targets before authorizing the schedule")
+    return {"target_ids": db.dumps(list(scope)), "approval": db.dumps({
+        "scope": scope, "confirmed": authorization.confirmed,
+        "note": authorization.note[:800], "at": db.now()})}
+
+
 def create_schedule(payload: ScheduleCreate) -> dict:
     project = _project(payload.project_id)
     name = (payload.name or "").strip()
@@ -143,7 +155,8 @@ def create_schedule(payload: ScheduleCreate) -> dict:
     now = utcnow()
     db.insert("schedules", {
         "id": schedule_id, "project_id": project["id"], "name": name[:120],
-        "profile": payload.profile, "target_ids": db.dumps(_clean_list(payload.target_ids)),
+        "profile": payload.profile,
+        **_approval(project["id"], payload.target_ids, payload.authorization),
         "tools": db.dumps(_clean_list(payload.tools)), "options": db.dumps(safe_options),
         "interval_hours": interval, "enabled": 1 if payload.enabled else 0,
         "last_run_at": None,
@@ -164,8 +177,8 @@ def update_schedule(schedule_id: str, payload) -> dict:
     update: dict = {}
     for key in ("name", "profile", "target_ids", "tools", "options"):
         if key in data and data[key] is not None:
-            if key == "name":
-                update["name"] = str(data[key]).strip()[:120]
+            if key in {"name", "profile"}:
+                update[key] = str(data[key]).strip()[:120]
             elif key in {"target_ids", "tools"}:
                 update[key] = db.dumps(_clean_list(data[key]))
             else:
@@ -179,6 +192,10 @@ def update_schedule(schedule_id: str, payload) -> dict:
     if data.get("enabled") is not None:
         enabled = 1 if data["enabled"] else 0
         update["enabled"] = enabled
+    if (set(update) & {"profile", "target_ids", "tools", "options"}
+            or data.get("authorization") or (enabled and not row.get("approval"))):
+        ids = db.loads(update.get("target_ids", row["target_ids"]), [])
+        update.update(_approval(row["project_id"], ids, payload.authorization))
     interval = update.get("interval_hours", int(row.get("interval_hours") or 24))
     now = utcnow()
     # Any update re-arms the schedule; disabling clears the due time.
@@ -205,6 +222,13 @@ def delete_schedule(schedule_id: str) -> dict:
 
 
 def build_scan_payload(row: dict) -> ScanCreate:
+    approval = db.loads(row.get("approval"), {}) or {}
+    ids = db.loads(row.get("target_ids"), [])
+    if not ids or not approval.get("confirmed") or set(ids) != set(approval.get("scope", {})):
+        raise ValueError("Schedule requires explicit authorization")
+    note = f"Scheduled: {row.get('name') or ''}"
+    if approval.get("note"):
+        note += " — " + approval["note"]
     return ScanCreate(
         project_id=row["project_id"],
         name=f"{row.get('name') or 'Scheduled'} (scheduled)"[:160],
@@ -212,8 +236,7 @@ def build_scan_payload(row: dict) -> ScanCreate:
         target_ids=db.loads(row.get("target_ids"), []),
         tools=db.loads(row.get("tools"), []),
         options=db.loads(row.get("options"), {}),
-        authorization=Authorization(confirmed=True,
-                                    note=f"Scheduled: {row.get('name') or ''}"[:1000]),
+        authorization=Authorization(confirmed=approval["confirmed"], note=note[:1000]),
     )
 
 
@@ -226,7 +249,8 @@ def _active_scan(scan_id: str | None) -> bool:
 
 def create_scan_for_schedule(row: dict, source: str = "scheduler") -> dict:
     """Create one scan for a schedule and advance its bookkeeping."""
-    scan = scanning.create_scan(build_scan_payload(row))
+    payload = build_scan_payload(row)
+    scan = scanning.create_scan(payload, approved_scope=db.loads(row["approval"], {})["scope"])
     now = utcnow()
     interval = int(row.get("interval_hours") or 24)
     db.update("schedules", row["id"], {

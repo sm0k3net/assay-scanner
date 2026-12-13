@@ -4,6 +4,8 @@ Assay is a self-hosted vulnerability assessment and reporting platform. It turns
 list of domains, IPs, CIDRs or IP ranges into a PTES-structured scan, orchestrates
 industry-standard tools, normalizes their findings into one risk register, and
 produces client-ready HTML, CSV and PDF reports.
+See [Software inventory and configuration reviews](docs/INVENTORY.md) for the import format, monitoring API and evidence limits.
+
 
 - **Web UI** — light, responsive security console with brand mark, animated shell,
   dashboard, projects, targets, scan wizard, findings/assets/topology, schedules,
@@ -66,12 +68,18 @@ Requirements: Python 3.11+, and Docker (recommended) with a Kali-based tool
 container. On macOS/Linux:
 
 ```bash
-cd aegis
+cd assay-scanner
 ./run.sh
 ```
 
 Open <http://127.0.0.1:8686>. The server binds to loopback by default
 (`ASSAY_HOST`, `ASSAY_PORT` to change).
+
+Sign in with the instance key. On first startup Assay creates
+`data/.api_key` with owner-only permissions unless you supply `ASSAY_API_KEY`.
+For a custom data directory, look for `.api_key` there. Existing schedules
+are disabled on migration. Review and explicitly authorize each one again.
+See [operator changes](docs/OPERATOR-CHANGES.md) before upgrading.
 
 `run.sh` creates `.venv`, installs `requirements.txt`, and starts uvicorn.
 
@@ -88,7 +96,7 @@ To build a dedicated container with every supported tool:
 ASSAY_DOCKER_CONTAINER=aegis-tools ./run.sh
 ```
 
-Verify from **Settings → Executor** (or `curl -s localhost:8686/api/system/status`):
+Verify from **Settings → Executor** (or `curl -s localhost:8686/api/health`):
 each tool shows `available: true` with its version.
 
 ### Host-only mode
@@ -143,28 +151,12 @@ Target parsing rules:
 
 Tool results are shared across phases: nmap's service table feeds `searchsploit`
 and URL discovery, discovered URLs feed `ffuf`, `nuclei`, `zap` and `sqlmap`, and
-`whatweb` technologies are attached to the scan summary. The initial bounded HTTP
-probe also records same-origin links, scripts and form actions as web endpoint
-inventory; cross-origin links are rejected from propagation. For root web targets,
-the probe also performs bounded GET-only checks for common OpenAPI/Swagger/API-docs
-and GraphQL locations, parses OpenAPI `paths` when available, and records API
-candidates/endpoints in the scope-step summary. No GraphQL query or state-changing
-API operation is submitted by discovery.
-
-The probe also extracts bounded JavaScript request references (`fetch`, common
-Axios calls, and URL literals) plus form/query parameter names. These become
-coverage metadata for later Nuclei, ZAP, ffuf, parameter-fuzzing, and SQLMap
-stages; JavaScript is not executed by the discovery probe.
-
-### Authenticated web/API assessment
-
-An explicitly authorized scan may provide bounded `extra_headers` values such as
-`Authorization: Bearer ...`, `Cookie: ...`, `X-API-Key: ...`, or `X-Auth-Token: ...`.
-These headers are used by the initial probe and Nuclei (and by ffuf where selected),
-are limited by scan-option sanitization, and are redacted from persisted command
-logs. Assay does not yet implement browser login flows, token refresh, CSRF-aware
-form replay, GraphQL introspection, or complete per-operation API coverage; those
-are separate roadmap capabilities rather than claimed Acunetix parity.
+`whatweb` technologies are attached to the scan summary. The initial HTTP probe validates the full DNS
+answer set and connects to a validated address. It reads response headers only.
+Redirects, page-derived links, form parameters and API descriptions are excluded.
+DNS observations cannot add targets. Custom HTTP headers and free-form tool
+arguments are rejected. External executables can independently resolve names
+or follow redirects. Isolate the executor and restrict network egress.
 
 ### Profiles
 
@@ -209,9 +201,8 @@ away in the scan view or **Reports**. All artifacts live under `data/reports/`.
 
 ### nmap vulnerability scripts
 The nmap adapter is both discovery and vulnerability analysis: it parses OS
-matches, services/CPE/banners and NSE script output. `scripts` defaults to
-`vulners` (CVE + CVSS), and can be set to e.g.
-`vulners,smb-vuln-ms17-010,ssl-enum-ciphers,http-headers` per scan. Findings are
+matches, services/CPE/banners and NSE script output. The profile selects the scripts.
+Per-request script paths and lists are rejected. Banner results are
 marked `likely` (banner correlation) with CVE/CVSS evidence. Known exploits are
 enriched with CISA KEV and EPSS.
 
@@ -240,6 +231,10 @@ for triage and prioritization only; it is not a replacement for CVSS, exploit
 execution, or analyst confirmation.
 
 ### Credentialed SSH (read-only)
+The credential must name a host in the selected scope. Verify its SSH host
+key independently and provision it in the service account’s known_hosts.
+Unknown or changed keys fail closed.
+
 Project → Credentials stores SSH username/password or key (write-only secret,
 encrypted at rest with a local Fernet key). The `ssh_inventory` tool runs only
 `uname`, `/etc/os-release`, `hostname`, `id`, `ss/netstat`, and package queries;
@@ -248,7 +243,8 @@ audit details or reports. Use a least-privilege read-only account in production.
 
 ### Schedules and deltas
 Schedules run every N hours through a singleton scheduler thread (30 s tick).
-Each run records an authorization note. Delta compares the scan against the
+Creation and scope changes require `authorization.confirmed` set to true.
+The selected target IDs and values are fixed at approval time. Each run records an authorization note. Delta compares the scan against the
 previous completed scan by fingerprint and reports **new / recurring / resolved /
 untested**; a finding from a tool that did not run (or an SSH step that did not
 authenticate) is `untested`, never auto-resolved.
@@ -307,24 +303,26 @@ Environment variables:
 | `ASSAY_MAX_HOSTS` | `512` | CIDR/range expansion cap |
 | `ASSAY_TOOL_TIMEOUT` | `900` | Per-tool timeout (seconds) |
 | `ASSAY_SCAN_TIMEOUT` | `5400` | Per-scan time budget |
-| `ASSAY_ALLOW_LOCAL` | `1` | Permit loopback/lab targets |
+| `ASSAY_ALLOW_LOCAL` | `0` | Permit loopback/lab targets |
 | `ASSAY_REQUIRE_AUTHZ` | `1` | Require per-scan authorization confirmation |
-| `ASSAY_API_KEY` | empty | Optional API authentication key for API, report and credential routes |
+| `ASSAY_API_KEY` | generated | Instance key for browser login and API clients |
+| `ASSAY_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Exact Host names without ports |
+| `ASSAY_CREDENTIAL_KEY_PATH` | `data/.credential_key` | Fernet key path, separate from the API key |
 | `ASSAY_CHROME` | auto | Chrome/Chromium binary for PDF |
 
 Runtime executor settings can also be changed in **Settings** (stored in SQLite).
 
-> If `ASSAY_API_KEY` is empty, Assay has no built-in user authentication. Keep it
-> bound to loopback or put it behind an authenticating reverse proxy/VPN.
-
-See [`docs/DEVELOPMENT-ROADMAP.md`](docs/DEVELOPMENT-ROADMAP.md) for the completed
-hardening milestone and remaining production roadmap.
+Use a dedicated HTTPS origin and one server process. Browser sessions expire
+after eight hours or a restart. This remains a single-operator application.
+See the [operator notes](docs/OPERATOR-CHANGES.md) for remaining limitations.
 
 ---
 
 ## 8. API
 
-OpenAPI docs: <http://127.0.0.1:8686/api/docs>.
+Open [interactive docs](http://127.0.0.1:8686/api/docs) after signing in.
+API clients send `X-API-Key` or `Authorization: Bearer <instance-key>` on
+every request except `GET /api/health`. Cross-origin browser calls are disabled.
 
 Highlights: `GET /api/dashboard`, `GET/POST /api/projects`,
 `POST /api/projects/{id}/targets`, `POST /api/scans`,
@@ -339,7 +337,8 @@ Highlights: `GET /api/dashboard`, `GET/POST /api/projects`,
 Fast unit/API suite (the real-scan test is skipped unless explicitly enabled):
 
 ```bash
-.venv/bin/pytest -q                        # unit + API + parsers + reports + hardening (117 passed, 1 skipped)
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q -rs
 .venv/bin/pytest tests/test_tool_parsers.py -q
 ```
 
@@ -347,7 +346,6 @@ End-to-end scans against the deliberately vulnerable lab:
 
 ```bash
 ./scripts/dev_lab.sh                       # start the lab on 127.0.0.1:9090 (reuses a running one)
-.venv/bin/python scripts/smoke_scan.py     # real HTTP-API smoke test vs a running Assay server
 ASSAY_E2E=1 .venv/bin/pytest tests/test_e2e.py -q
 ./scripts/dev_lab.sh stop                  # stop a lab started by the script
 ```
@@ -361,7 +359,7 @@ The credentialed infrastructure demo uses a local Alpine 3.16 SSH lab:
 Then add a project credential (`root` / `Assay-Lab-2026!`, target 127.0.0.1,
 port 2224) and run `nmap`, `ssh_inventory` and `ffuf`. Never expose this lab.
 
-`scripts/smoke_scan.py` defaults to `--base-url http://127.0.0.1:8686` and
+The legacy smoke script predates mandatory authentication and is not supported with this configuration. It defaults to `--base-url http://127.0.0.1:8686` and
 `--target "http://127.0.0.1:9090/item?id=1"` (a confirmed SQL-injection point;
 the site root is added automatically for ffuf). It creates a uniquely named disposable
 project, runs `--tools nmap,ffuf,searchsploit,sqlmap`, asserts the expected

@@ -4,19 +4,22 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
 from . import config, db
+from .access import Access
 from .api import (assets, credentials, findings, projects, reports, scans,
                   schedules, status, system, topology)
 from .core import scanning, scheduler
 
 DESCRIPTION = """
 Automated Vulnerability Assessment Platform (Assay v3).
+
+Except for health, API calls require an instance key via X-API-Key or Bearer,
+or an authenticated browser session. Session writes require a same-origin Origin.
+Schedules require explicit recurring approval at creation and after scope changes.
 
 **Capabilities**
 * Infrastructure scanning with nmap/NSE: services, OS inventory, CVEs, missing patches and EOL.
@@ -36,6 +39,7 @@ read-only. Scheduled scans record the schedule name in the authorization note.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
+    config.API_KEY = config.load_api_key()
     db.init_db()
     scanning.recover_incomplete()
     scheduler.start_scheduler()
@@ -70,15 +74,6 @@ app = FastAPI(
     ],
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://127.0.0.1", "http://localhost", "http://127.0.0.1:8686",
-                   "http://localhost:8686", "null"],
-    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
-    allow_methods=["*"], allow_headers=["*"],
-)
-
-
 class SecurityHeadersMiddleware:
     """Pure ASGI middleware (avoids BaseHTTPMiddleware streaming pitfalls)."""
 
@@ -99,6 +94,17 @@ class SecurityHeadersMiddleware:
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+                policy = ("default-src 'self'; object-src 'none'; base-uri 'none'; "
+                          "frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; "
+                          "style-src 'self' 'unsafe-inline'; script-src 'self'")
+                if scope["path"] == "/api/docs":
+                    policy = policy.replace("style-src", "style-src https://cdn.jsdelivr.net")
+                    policy += " 'unsafe-inline' https://cdn.jsdelivr.net"
+                headers["Content-Security-Policy"] = policy
+                headers["Cross-Origin-Opener-Policy"] = "same-origin"
+                headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+                if scope["scheme"] == "https":
+                    headers["Strict-Transport-Security"] = "max-age=31536000"
                 for key, value in self.HEADERS:
                     if key.decode() not in headers:
                         headers.append(key.decode(), value.decode())
@@ -107,38 +113,8 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
-class ApiKeyMiddleware:
-    """Optional deployment-level API authentication.
-
-    Authentication is disabled only when ASSAY_API_KEY is empty, preserving
-    existing loopback development behavior. Once configured, every API route
-    (including reports and credentials) requires X-API-Key or Bearer auth.
-    """
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not config.API_KEY:
-            return await self.app(scope, receive, send)
-        path = scope.get("path") or ""
-        if not path.startswith("/api") or path in {"/api/health", "/api/status"}:
-            return await self.app(scope, receive, send)
-        headers = {key.lower(): value for key, value in scope.get("headers", [])}
-        supplied = headers.get(b"x-api-key", b"").decode("utf-8", "ignore").strip()
-        if not supplied:
-            auth = headers.get(b"authorization", b"").decode("utf-8", "ignore")
-            if auth.lower().startswith("bearer "):
-                supplied = auth[7:].strip()
-        if supplied != config.API_KEY:
-            response = JSONResponse({"detail": "authentication required"}, status_code=401,
-                                    headers={"WWW-Authenticate": "Bearer"})
-            return await response(scope, receive, send)
-        return await self.app(scope, receive, send)
-
-
+app.add_middleware(Access)
 app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(ApiKeyMiddleware)
 
 
 app.include_router(status.router, prefix="/api")

@@ -261,13 +261,17 @@ function schedulesCard(data) {
   </section>`;
 }
 
-function content(data, projects) {
+function content(data, projectId, days) {
   const t = data.totals;
   const critHigh = Number(t.critical || 0) + Number(t.high || 0);
   const activeScans = data.activeScans;
   const scanStatus = data.scanStatus || {};
   const completed = Number(scanStatus.completed || 0);
   const failed = Number(scanStatus.failed || 0);
+  const incomplete = failed + Number(scanStatus.partial || 0) + Number(scanStatus.cancelled || 0);
+  const outcomes = [
+    ["completed", "Completed"], ["partial", "Partial"], ["failed", "Failed"], ["cancelled", "Cancelled"],
+  ];
   const rangeScans = data.scanTrend
     ? data.scanTrend.reduce((sum, r) => sum + Number(r.total || 0), 0)
     : Number(t.scans || 0);
@@ -276,6 +280,22 @@ function content(data, projects) {
   const maxTool = Math.max(...toolActivity.map((row) => Number(row.findings || 0)), 1);
 
   return `
+  <section class="coverage-strip" aria-label="Assessment outcomes">
+    <div class="coverage-copy">
+      <strong>${incomplete ? "Review incomplete assessments" : completed ? "Assessment outcomes" : "No completed assessments"}</strong>
+      <p>${incomplete ? "Skipped or failed checks can leave findings untested." :
+        completed ? "Select a result to inspect the corresponding runs." :
+        "Zero findings do not establish that the selected scope is clear."}</p>
+    </div>
+    <div class="coverage-outcomes">
+      ${outcomes.map(([key, label]) => {
+        const query = new URLSearchParams({ status: key, date: String(days) });
+        if (projectId) query.set("project", projectId);
+        return `<a href="#/scans?${esc(query.toString())}" data-outcome="${key}">
+          <strong>${fmtNumber(scanStatus[key] || 0)}</strong><span>${label}</span></a>`;
+      }).join("")}
+    </div>
+  </section>
   <div class="kpi-grid">
     ${kpiCard({
       label: "Open findings", iconName: "shieldAlert", tone: "crit",
@@ -385,7 +405,7 @@ function content(data, projects) {
       <div class="card-body" style="padding-top:14px">
         <div class="row-between mb-12">
           <div><span class="strong" style="font-size:22px">${fmtNumber(data.activeScans)}</span><span class="muted small" style="margin-left:6px">running now</span></div>
-          <span class="status ${failed ? "status-partial" : "status-completed"}">${failed ? `${failed} failed` : "All healthy"}</span>
+          <span class="status ${incomplete ? "status-partial" : ""}">${incomplete ? `${incomplete} incomplete` : `${completed} completed`}</span>
         </div>
         ${scanSpark(data.scanTrend)}
         <div class="barlist mt-16" style="gap:8px">
@@ -394,10 +414,10 @@ function content(data, projects) {
             ["Running", scanStatus.running, "#2563eb"],
             ["Partial", scanStatus.partial, "#d97706"],
             ["Failed", scanStatus.failed, "#dc2626"],
+            ["Queued", scanStatus.queued, "#64748b"],
+            ["Cancelled", scanStatus.cancelled, "#94a3b8"],
           ].map(([label, value, color]) => {
             const n = Number(value || 0);
-            const all = ["completed", "running", "partial", "failed", "queued", "cancelled"]
-              .reduce((sum, k) => sum + Number(scanStatus[k] || 0), 0) || 1;
             return `<div class="row-between" style="font-size:11.5px">
               <span class="row" style="gap:6px"><span class="legend-dot" style="background:${color}"></span><span class="muted">${label}</span></span>
               <span class="strong num">${fmtNumber(n)}</span>
@@ -504,7 +524,7 @@ export async function dashboardView(ctx) {
 
   let days = Number(ctx.query.get("days")) || 30;
   if (!RANGES.includes(days)) days = 30;
-  const projectId = ctx.query.get("project") || "";
+  let projectId = ctx.query.get("project") || "";
 
   outlet.innerHTML = `<div class="page-head">
     <div class="page-head-main">
@@ -537,7 +557,7 @@ export async function dashboardView(ctx) {
       const raw = await api.dashboard({ days, project_id: projectId || undefined }, { signal: controller.signal });
       if (!container.isConnected) return;
       const data = normalise(raw);
-      container.innerHTML = content(data, projects);
+      container.innerHTML = content(data, projectId, days);
       const sub = outlet.querySelector("#dash-sub");
       if (sub) {
         const projectName = projects.find((p) => p.id === projectId)?.name;

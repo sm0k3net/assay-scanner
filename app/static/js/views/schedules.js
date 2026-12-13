@@ -324,16 +324,15 @@ export async function schedulesView(ctx) {
         <span class="hint">Optional read-only credentialed inventory.</span></div>
       <div class="field"><label for="sf-ports">Ports</label>
         <input class="input" id="sf-ports" placeholder="e.g. 22,80,443,2224" value="${esc(schedule?.options?.nmap_ports || schedule?.options?.ports || "")}"></div>
-      <div class="field"><label for="sf-scripts">nmap scripts</label>
-        <input class="input" id="sf-scripts" placeholder="vulners,smb-vuln-*,ssl-enum-ciphers" value="${esc(schedule?.options?.nmap_scripts || "")}"></div>
       <div class="field"><label for="sf-rate">Rate limit (req/s)</label>
-        <input class="input" id="sf-rate" type="number" min="1" max="500" value="${esc(schedule?.options?.rate || 150)}"></div>
+        <input class="input" id="sf-rate" type="number" min="1" max="500" value="${esc(schedule?.options?.rate_limit || 150)}"></div>
       <div class="field full"><label>Targets</label>
         <div class="target-picker" id="sf-targets"><div class="target-picker-head"><span class="count">All targets unless selected</span><span class="hint">Optional</span></div><div class="loading-inline" style="padding:10px"><span class="spinner"></span>Loading targets…</div></div>
-        <span class="hint">Leave empty to scan every authorized target in the project.</span></div>
+        <span class="hint">All targets includes only the targets listed when you save.</span></div>
       <div class="field full"><label>Tools</label>
         <div class="schedule-tools">${tools.map((name) => `<label class="check"><input type="checkbox" data-tool="${esc(name)}" ${selectedTools.has(name) ? "checked" : ""}>${esc(name)}</label>`).join("")}</div>
         <span class="hint">Leave all unchecked to use the profile defaults.</span></div>
+      <label class="check full"><input type="checkbox" id="sf-authorize"> I have permission to run recurring assessments on the selected targets with these settings.</label>
       <div id="sf-error" class="full" hidden></div>
     </form>`;
 
@@ -355,6 +354,7 @@ export async function schedulesView(ctx) {
               api.targets(projectId),
               api.credentials(projectId).catch(() => ({ items: [] })),
             ]);
+            if (projectId !== projectSelect.value) return;
             targets = data?.items || [];
             const credentialSelect = panel.querySelector("#sf-credential");
             const credentials = credentialData?.items || [];
@@ -377,26 +377,32 @@ export async function schedulesView(ctx) {
         };
         projectSelect?.addEventListener("change", () => loadTargets(projectSelect.value));
         loadTargets(selectedProject);
+        panel.querySelector("#schedule-form").addEventListener("input", event => {
+          if (event.target.id !== "sf-authorize") panel.querySelector("#sf-authorize").checked = false;
+        });
 
         panel.querySelector("[data-save]").addEventListener("click", async (event) => {
           const btn = event.currentTarget;
           const name = panel.querySelector("#sf-name").value.trim();
-          const projectId = selectedProject;
+          const projectId = projectSelect.value;
+          const confirmed = panel.querySelector("#sf-authorize").checked;
+          if (!confirmed) { toast("Confirm recurring authorization first.", "error"); return; }
           if (!name) { panel.querySelector("#sf-name").focus(); return; }
           if (!projectId) { toast("Select a project", "error"); return; }
           const chosen = [...panel.querySelectorAll(".sf-target:checked")].map((box) => box.value);
+          if (panel.querySelector("#sf-all-targets")?.checked) chosen.push(...targets.map(t => t.id));
+          if (!chosen.length) { toast("Select one or more targets.", "error"); return; }
           const chosenTools = [...panel.querySelectorAll("[data-tool]:checked")].map((box) => box.dataset.tool);
           const options = { ...(schedule?.options || {}) };
           const credentialId = panel.querySelector("#sf-credential").value;
           if (credentialId) options.credential_id = credentialId; else delete options.credential_id;
           const ports = panel.querySelector("#sf-ports").value.trim();
           if (ports) { options.nmap_ports = ports; options.ports = ports; } else { delete options.nmap_ports; delete options.ports; }
-          const scripts = panel.querySelector("#sf-scripts").value.trim();
-          if (scripts) options.nmap_scripts = scripts; else delete options.nmap_scripts;
           const rate = Number(panel.querySelector("#sf-rate").value);
-          if (rate > 0) options.rate = rate;
+          if (rate > 0) options.rate_limit = rate;
           const payload = {
             project_id: projectId,
+            authorization: { confirmed },
             name,
             profile: panel.querySelector("#sf-profile").value,
             interval_hours: Number(panel.querySelector("#sf-interval").value),

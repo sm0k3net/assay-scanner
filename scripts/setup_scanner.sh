@@ -14,7 +14,7 @@ if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
   docker rm -f "$NAME" >/dev/null
 fi
 
-docker run -d --name "$NAME" \
+docker run -d --init --pids-limit 512 --memory 4g --cpus 2 --name "$NAME" \
   --add-host=host.docker.internal:host-gateway \
   --restart unless-stopped \
   "$IMAGE" >/dev/null

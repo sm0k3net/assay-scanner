@@ -36,6 +36,10 @@ const GROUPS = [
     endpoints: [
       ["GET", "/api/assets", "Inventory with facets. Query: project_id, q, os_family, criticality, exposure, limit, offset."],
       ["GET", "/api/assets/{asset_id}", "Asset detail with services, CVEs, lifecycle and related findings."],
+      ["GET", "/api/projects/{project_id}/inventory", "Software freshness by asset and stale_days."],
+      ["POST", "/api/assets/{asset_id}/inventory", "Import normalized Linux or Windows management evidence."],
+      ["GET", "/api/assets/{asset_id}/inventory", "Software, changes, baseline and lifecycle by source."],
+      ["GET", "/api/assets/{asset_id}/inventory/report", "Printable inventory review."],
       ["PATCH", "/api/assets/{asset_id}", "Update owner, criticality, exposure or tags."],
       ["GET", "/api/scans/{scan_id}/assets", "Assets observed by a single scan."],
     ],
@@ -77,7 +81,7 @@ const GROUPS = [
     id: "schedules", label: "Schedules", icon: "calendar",
     endpoints: [
       ["GET", "/api/schedules", "List recurring assessments. Query: project_id."],
-      ["POST", "/api/schedules", "Create a schedule: project_id, name, profile, target_ids, tools, options, interval_hours, enabled."],
+      ["POST", "/api/schedules", "Requires authorization.confirmed. Targets are fixed at approval time."],
       ["PATCH", "/api/schedules/{schedule_id}", "Update interval, profile, tools, options, targets or enabled state."],
       ["DELETE", "/api/schedules/{schedule_id}", "Delete a schedule; previous scans are kept."],
       ["POST", "/api/schedules/{schedule_id}/run", "Run a schedule immediately and return the created scan."],
@@ -157,8 +161,8 @@ export async function apiReferenceView(ctx) {
     <div class="card-body api-base" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
       <div style="min-width:0;flex:1">
         <p class="detail-label">Base URL</p>
-        <div class="row wrap" style="gap:8px"><span class="mono strong" style="font-size:12.5px">${esc(origin)}/api</span><span class="chip">JSON</span><span class="chip">No auth on loopback</span></div>
-        <p class="section-note mt-8">Assay is a self-hosted, single-operator tool. It binds to loopback by default and does not implement tenant authentication; place it behind your own access proxy if exposed. Interactive docs: <a href="/api/docs" target="_blank" rel="noopener">/api/docs</a>.</p>
+        <div class="row wrap" style="gap:8px"><span class="mono strong" style="font-size:12.5px">${esc(origin)}/api</span><span class="chip">JSON</span><span class="chip">Instance key required</span></div>
+        <p class="section-note mt-8">Send X-API-Key or a Bearer token. Browser sessions last up to eight hours. Only the health check is public. Use a dedicated HTTPS host for remote access. Interactive docs: <a href="/api/docs" target="_blank" rel="noopener">/api/docs</a>.</p>
       </div>
       <div class="row api-base-chips" style="gap:6px;flex-wrap:wrap">
         <span class="chip"><b style="color:var(--text)">${fmtNumber(total)}</b> endpoints</span>

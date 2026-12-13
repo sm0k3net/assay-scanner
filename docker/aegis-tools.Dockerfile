@@ -8,7 +8,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       nmap nuclei sqlmap hydra ffuf zaproxy exploitdb nikto whatweb subfinder \
       wapiti amass dnsx naabu \
-      curl ca-certificates jq \
+      coreutils python3 curl ca-certificates jq \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*
 
