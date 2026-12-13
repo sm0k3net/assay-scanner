@@ -1,0 +1,21 @@
+{
+  "revision": "Demo policy 1",
+  "support": [
+    {"kind":"service","product":"Example Web","release":"3","support_end":"2025-01-01",
+     "reference":"https://vendor.example.test/support","reviewed":"2025-01-01","review_due":"2030-01-01"}
+  ],
+  "profiles": [
+    {"platform":"windows","product":"Windows Server","release":"2019",
+     "benchmark":"Internal workstation policy","revision":"2025.1","profile":"Managed desktop",
+     "rules":[
+       {"rule":"LOG-01","title":"Audit policy enabled","expected":true},
+       {"rule":"ENC-01","title":"Disk encryption enabled","expected":true},
+       {"rule":"USB-01","title":"Removable storage controlled","expected":true},
+       {"rule":"LOG-02","title":"Log retention days","comparison":"ge","expected":30}
+     ]},
+    {"platform":"linux","product":"Example Linux","release":"1",
+     "benchmark":"example_baseline","revision":"1.0","profile":"server",
+     "rules":[{"rule":"audit","title":"Audit logging enabled","expected":true},
+              {"rule":"retention","title":"Log retention configured","expected":true}]}
+  ]
+}

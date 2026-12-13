@@ -1,0 +1,16 @@
+{
+  "name": "office",
+  "zone": "internal",
+  "observed_at": "2025-01-02T12:00:00Z",
+  "interval_minutes": 60,
+  "complete": true,
+  "devices": [
+    {
+      "host": "finance.example.test",
+      "product": "Example OS",
+      "release": "1.2",
+      "services": [{"port": 443,"product": "Example Web","release": "3"}]
+    },
+    {"host":"unregistered.example.test"}
+  ]
+}

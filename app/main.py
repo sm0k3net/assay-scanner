@@ -10,7 +10,7 @@ from starlette.datastructures import MutableHeaders
 
 from . import config, db
 from .access import Access
-from .api import (assets, credentials, findings, projects, reports, scans,
+from .api import (assets, credentials, findings, monitoring, projects, reports, scans,
                   schedules, status, system, topology)
 from .core import scanning, scheduler
 
@@ -123,6 +123,7 @@ app.include_router(projects.router, prefix="/api")
 app.include_router(scans.router, prefix="/api")
 app.include_router(findings.router, prefix="/api")
 app.include_router(assets.router, prefix="/api")
+app.include_router(monitoring.router, prefix="/api")
 app.include_router(topology.router, prefix="/api")
 app.include_router(credentials.router, prefix="/api")
 app.include_router(schedules.router, prefix="/api")

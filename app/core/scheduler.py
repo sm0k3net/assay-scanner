@@ -288,6 +288,11 @@ def process_due(now: datetime | None = None) -> list[dict]:
     """Run every due schedule once. Never raises; returns created scans."""
     global _last_tick
     _last_tick = iso(now or utcnow())
+    from .monitoring import process_inbox
+    try:
+        process_inbox()
+    except Exception:
+        traceback.print_exc()
     created: list[dict] = []
     for row in due_schedules(now):
         try:

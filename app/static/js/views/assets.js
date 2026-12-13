@@ -1,3 +1,4 @@
+import { mountMonitoring } from "./monitoring.js";
 import { mountInventory, monitorInventory } from "./inventory.js";
 /* Asset inventory — filters, table/cards, detail page and inspect drawer. */
 
@@ -125,7 +126,7 @@ export async function assetsView(ctx) {
     <div>
       <div class="page-kicker">${icon("server")}Infrastructure</div>
       <h1 class="page-title">Asset inventory</h1>
-      <p class="page-sub" id="a-sub">Hosts, operating systems and services observed across this workspace.</p>
+      <p class="page-sub" id="a-sub">Select a project to review inventory changes and manage internal and external feeds.</p>
     </div>
     <div class="page-actions">
       <a class="btn btn-ghost" href="#/topology?project=${esc(state.project || "")}">${icon("network")}Topology</a>
@@ -166,6 +167,7 @@ export async function assetsView(ctx) {
     </div>
   </div>
 
+  <div id="a-feed"></div>
   <div id="a-monitor"></div>
   <div id="a-table">${skeletonTable(8)}</div>`;
 
@@ -276,6 +278,7 @@ export async function assetsView(ctx) {
   async function load() {
     if (controller) controller.abort();
     controller = new AbortController();
+    mountMonitoring(outlet.querySelector("#a-feed"),state.project,AbortSignal.any([controller.signal,ctx.signal]),load);
     monitorInventory(outlet.querySelector("#a-monitor"), state.project, AbortSignal.any([controller.signal, ctx.signal]));
     tableEl.innerHTML = skeletonTable(8);
     outlet.querySelector("#a-count").textContent = "Loading assets…";

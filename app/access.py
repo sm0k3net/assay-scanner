@@ -21,7 +21,7 @@ class Access:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        request = Request(scope)
+        request = Request(scope, receive)
         headers = request.headers
 
         async def reject(status, detail):
@@ -52,6 +52,24 @@ class Access:
             return await reject(401, "Authentication required")
         if request.method not in ("GET", "HEAD", "OPTIONS") and not explicit and not origin:
             return await reject(403, "Session writes require a same-origin request")
+
+        if request.method in ("POST", "PUT") and (
+            "/monitoring/" in path or "/inventory" in path
+        ):
+            # Bound the stream before the framework buffers JSON or XML.
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > 8 * 1024 * 1024:
+                    return await reject(413, "Inventory payload exceeds 8 MiB")
+                body.extend(chunk)
+            upstream = receive
+            async def buffered():
+                nonlocal body
+                if body is None:
+                    return await upstream()
+                data, body = bytes(body), None
+                return {"type": "http.request", "body": data, "more_body": False}
+            receive = buffered
 
         if login:
             self.sessions = {k: v for k, v in self.sessions.items() if v > now and k != token}

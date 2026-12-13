@@ -27,8 +27,8 @@ export function mountInventory(el, asset, signal) {
   let offset = 0, sequence = 0;
   el.innerHTML = `<div class="card mb-16" style="padding:18px">
     <div class="row wrap" style="gap:10px"><strong>Software &amp; configuration</strong>
-    <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option></select>
-    <label class="btn btn-ghost btn-sm">Import JSON<input class="sr-only" type="file" accept=".json,application/json"></label>
+    <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option><option value="xccdf">XCCDF audit</option></select>
+    <label class="btn btn-ghost btn-sm">Import JSON or XCCDF<input class="sr-only" type="file" accept=".json,.xml,application/json,application/xml"></label>
     <a hidden class="btn btn-subtle btn-sm" download>Download review</a></div>
     <p role="alert"></p><div aria-live="polite"></div>
     <form class="row wrap" style="gap:8px;margin:12px 0">
@@ -52,7 +52,7 @@ export function mountInventory(el, asset, signal) {
       if (signal.aborted || token !== sequence) return;
       find("form").style.display = s ? "" : "none";
       if (!s) {
-        info.textContent = source.value === "ssh" ? "No SSH package observations for this asset." :
+        info.textContent = source.value === "xccdf" ? "Import an XCCDF 1.2 Benchmark XML with one result and a matching project profile." : source.value === "ssh" ? "No SSH package observations for this asset." :
           "Import a normalized Linux or Windows management export for " + asset.host + ". Exclude credentials and secrets.";
         return;
       }
@@ -61,14 +61,18 @@ export function mountInventory(el, asset, signal) {
       const b = s.baseline, t = s.totals;
       info.innerHTML = `<p>${esc(s.product)} ${esc(s.release)} · ${s.age_days} days old · ${s.complete ? "Complete" : "Partial"} · ${s.count} packages · OS support ${esc(s.os_support.state)} ${esc(s.os_support.end || "")}</p>
         <p class="muted">${t.updates} updates · ${t.advisory_matches} with advisories · ${t.past_support} past support · ${t.unknown_support} support dates unknown</p>
-        ${b ? `<details><summary>${esc(b.benchmark)} ${esc(b.revision)} / ${esc(b.profile)} · ${b.passed} passed · ${b.failed} failed · ${b.unknown} unknown · ${b.excluded} excluded</summary>
-        ${b.checks.map(c => `<p><b>${esc(c.result)} · ${esc(c.rule)} ${esc(c.title)}</b><br>Expected ${esc(String(c.expected ?? "—"))} · Observed ${esc(String(c.actual ?? "—"))} · ${esc(c.evidence || "Missing evidence")}</p>`).join("")}</details>` : ""}`;
+        ${b ? `<details><summary>${esc(b.benchmark)} ${esc(b.revision)} / ${esc(b.profile)} · ${esc(b.basis)} · ${b.passed} passed · ${b.failed} failed · ${b.unknown} unknown · ${b.excluded} excluded</summary>
+        ${b.checks.map(c => `<p><b>${esc(c.result)} · ${esc(c.rule)} ${esc(c.title)}</b><br>Expected ${esc(c.comparison || "eq")} ${esc(String(c.expected ?? "—"))} · Observed ${esc(String(c.actual ?? "—"))} · ${esc(c.evidence || "Missing evidence")}</p>`).join("")}</details>` : ""}`;
+      if (s.source === "xccdf") {
+        find("form").style.display = "none";
+        return;
+      }
       if (view.value === "changes" && !s.previous) {
         list.textContent = "Changes require two consecutive complete lists from this source and platform.";
         return;
       }
       list.innerHTML = `<div class="table-wrap"><table class="data"><thead><tr><th>Software</th><th>Version</th><th>Update</th><th>Advisories</th><th>Support end</th><th>Change</th></tr></thead><tbody>
-        ${items.map(p=>`<tr><td>${esc(p.name)}<div class="cell-sub">${esc(p.architecture)}</div></td><td>${esc(p.version)}</td><td>${esc(p.update_version || "—")}</td><td>${esc(p.advisories.join(", ") || "—")}</td><td>${esc(p.support_end || "Unknown")}</td><td>${esc(p.change)} ${p.change==="changed" ? "from "+esc(p.previous_version) : ""}</td></tr>`).join("")}
+        ${items.map(p=>`<tr><td>${esc(p.name)}<div class="cell-sub">${esc(p.architecture)}</div></td><td>${esc(p.version)}</td><td>${esc(p.update_version || "—")}</td><td>${esc(p.advisories.join(", ") || "—")}</td><td>${esc(p.support_end || p.support?.state || "Unknown")}</td><td>${esc(p.change)} ${p.change==="changed" ? "from "+esc(p.previous_version) : ""}</td></tr>`).join("")}
         </tbody></table></div><div class="row wrap" style="gap:12px;margin-top:10px">
         <button class="btn btn-ghost btn-sm" ${offset ? "" : "disabled"}>Previous</button>
         ${total ? (offset+1)+"–"+(offset+items.length)+" of "+total : "No matching packages"}
@@ -85,9 +89,11 @@ export function mountInventory(el, asset, signal) {
     if (!file) return;
     e.target.value = "";
     try {
-      if (file.size > 4*1024*1024) throw new Error("Choose a JSON file up to 4 MiB.");
-      await request(path, {method:"POST", body:JSON.parse(await file.text()), signal});
-      source.value = "management";
+      if (file.size > 4*1024*1024) throw new Error("Choose a JSON or XML file up to 4 MiB.");
+      const xml = file.name.toLowerCase().endsWith(".xml");
+      const text = await file.text();
+      await request(path+(xml ? "/xccdf" : ""), {method:"POST", body:xml ? {xml:text} : JSON.parse(text), signal});
+      source.value = xml ? "xccdf" : "management";
       source.onchange();
     } catch (err) { error.textContent = err.message; }
   };

@@ -83,6 +83,24 @@ CREATE TABLE IF NOT EXISTS asset_services (
     banner TEXT DEFAULT '', cpe TEXT DEFAULT '[]', state TEXT DEFAULT 'open',
     first_seen TEXT, last_seen TEXT, UNIQUE(asset_id, port, protocol)
 );
+CREATE TABLE IF NOT EXISTS inventory_feeds (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    zone TEXT NOT NULL, name TEXT NOT NULL, observed TEXT NOT NULL, digest TEXT NOT NULL,
+    complete INTEGER NOT NULL, due TEXT NOT NULL, state TEXT NOT NULL,
+    PRIMARY KEY(project_id,zone,name)
+);
+CREATE TABLE IF NOT EXISTS inventory_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    zone TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL,
+    kind TEXT NOT NULL, detail TEXT NOT NULL, observed TEXT NOT NULL, acknowledged TEXT
+);
+CREATE INDEX IF NOT EXISTS inventory_events_project ON inventory_events(project_id,id);
+CREATE TABLE IF NOT EXISTS inventory_policies (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL,
+    PRIMARY KEY(project_id,kind)
+);
 CREATE TABLE IF NOT EXISTS inventory_history (
     id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, source TEXT NOT NULL, observed TEXT NOT NULL,
     scan_id TEXT, digest TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(asset_id,scan_id)

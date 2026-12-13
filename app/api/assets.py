@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Body
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader
 
@@ -220,10 +220,11 @@ def get_asset(asset_id: str):
         (row["project_id"], asset_id, row["host"]))
     by_asset, by_host = _finding_buckets([row["project_id"]])
     asset = serialize_asset(row, by_asset, by_host)
-    today = datetime.now(timezone.utc).date()
-    asset["os_support"] = inventory.lifecycle(asset["os_name"], asset["os_version"], today)
+    from ..core.policies import Review
+    review = Review(row["project_id"])
+    asset["os_support"] = review.lookup("os",asset["os_name"],asset["os_version"])
     for service in services:
-        service["support"] = inventory.lifecycle(service["product"], service["version"], today)
+        service["support"] = review.lookup("service",service["product"],service["version"])
     asset["services"] = services
     asset["findings"] = [serialize_finding(item) for item in findings_rows]
     return asset
@@ -329,7 +330,7 @@ def add_inventory(asset_id: str, snapshot: inventory.Snapshot):
 
 
 @router.get("/assets/{asset_id}/inventory")
-def get_inventory(asset_id: str, source: Literal["management", "ssh"] = "management",
+def get_inventory(asset_id: str, source: Literal["management", "ssh", "xccdf"] = "management",
                   q: str = Query("", max_length=200), limit: int = Query(100, ge=1, le=500),
                   offset: int = Query(0, ge=0),
                   view: Literal["all", "updates", "advisories", "expired", "changes"] = "all"):
@@ -374,7 +375,7 @@ def monitor(project_id: str, stale_days: int = Query(7, ge=1, le=3650)):
 
 
 @router.get("/assets/{asset_id}/inventory/report", response_class=HTMLResponse)
-def inventory_report(asset_id: str, source: Literal["management", "ssh"] = "management"):
+def inventory_report(asset_id: str, source: Literal["management", "ssh", "xccdf"] = "management"):
     """Download a self-contained, printable inventory review."""
     asset = _asset_row(asset_id)
     data = inventory.current(asset_id, source)
@@ -386,3 +387,14 @@ def inventory_report(asset_id: str, source: Literal["management", "ssh"] = "mana
         "Content-Disposition": f'attachment; filename="inventory-{data["id"]}.html"',
         "Cache-Control": "no-store",
     })
+
+
+@router.post("/assets/{asset_id}/inventory/xccdf")
+def add_audit(asset_id: str, xml: str = Body(embed=True, max_length=4_194_304)):
+    """Import a single offline XCCDF result for a registered project profile."""
+    from ..core.audit_import import ingest
+    asset = _asset_row(asset_id)
+    try:
+        return ingest(asset, xml)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

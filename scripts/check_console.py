@@ -38,6 +38,14 @@ def check_console(url, key):
         page.set_viewport_size({"width": 390, "height": 800})
         page.goto(url + "/#/assets?project=demo")
         page.wait_for_selector("#a-monitor summary")
+        feed = Path(__file__).resolve().parents[1] / "docs/samples/feed.json"
+        page.locator("[data-kind=feeds]").set_input_files(str(feed))
+        page.get_by_text("2 open · 1 feeds", exact=False).wait_for()
+        page.locator("#a-feed summary").first.click()
+        page.locator("[data-ack]").first.click()
+        page.get_by_text("1 open · 1 feeds", exact=False).wait_for()
+        page.locator("[data-lifecycle] summary").click()
+        page.locator("[data-lifecycle]").get_by_text("finance.example.test").wait_for()
         page.goto(url + "/#/assets/demoasset")
         sample = Path(__file__).resolve().parents[1] / "docs/samples/management.json"
         page.locator("#software input[type=file]").set_input_files(str(sample))

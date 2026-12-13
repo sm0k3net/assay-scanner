@@ -7,3 +7,4 @@ cryptography==50.0.0
 paramiko==5.1.0
 idna==3.18
 pypdf==6.21.4
+defusedxml==0.7.1

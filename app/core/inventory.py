@@ -142,48 +142,52 @@ class Snapshot(Record):
 
 
 def save(asset, snapshot: Snapshot, *, scan_id=None):
+    with db.get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return store_snapshot(conn, asset, snapshot, scan_id=scan_id)
+
+
+def store_snapshot(conn, asset, snapshot, *, scan_id=None, source="management"):
     if snapshot.host.casefold().rstrip(".") != asset["host"].casefold().rstrip("."):
         raise ValueError("The observation does not match the asset")
-    source = "ssh" if scan_id else "management"
+    source = "ssh" if scan_id else source
     encoded = json.dumps(
         snapshot.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
     )
     digest = hashlib.sha256(encoded.encode()).hexdigest()
     stamp = snapshot.observed_at.isoformat(timespec="microseconds")
-    with db.get_conn() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if not conn.execute(
-            "SELECT 1 FROM assets WHERE id=? AND project_id=? AND host=?",
-            (asset["id"], asset["project_id"], asset["host"]),
-        ).fetchone():
-            raise ValueError("Asset changed during import")
-        latest = conn.execute(
-            "SELECT id, observed, digest FROM inventory_history WHERE asset_id=? AND source=? "
-            "ORDER BY observed DESC LIMIT 1",
-            (asset["id"], source),
-        ).fetchone()
-        if latest and not scan_id and stamp <= latest["observed"]:
-            if latest["digest"] == digest:
-                return latest["id"]
-            raise ValueError("An equal or newer observation already exists")
-        row_id = db.uid("inv_")
-        conn.execute(
-            "INSERT INTO inventory_history(id,asset_id,source,observed,scan_id,digest,payload) "
-            "VALUES(?,?,?,?,?,?,?)",
-            (row_id, asset["id"], source, stamp, scan_id, digest, encoded),
-        )
-        conn.execute(
-            "INSERT INTO audit(id,ts,actor,action,detail,scan_id,project_id) VALUES(?,?,?,?,?,?,?)",
-            (
-                db.uid("aud_"),
-                db.now(),
-                "pipeline" if scan_id else "operator",
-                "inventory.saved",
-                f"{asset['id']} {source} sha256={digest}",
-                scan_id,
-                asset["project_id"],
-            ),
-        )
+    if not conn.execute(
+        "SELECT 1 FROM assets WHERE id=? AND project_id=? AND host=?",
+        (asset["id"], asset["project_id"], asset["host"]),
+    ).fetchone():
+        raise ValueError("Asset changed during import")
+    latest = conn.execute(
+        "SELECT id, observed, digest FROM inventory_history WHERE asset_id=? AND source=? "
+        "ORDER BY observed DESC LIMIT 1",
+        (asset["id"], source),
+    ).fetchone()
+    if latest and not scan_id and stamp <= latest["observed"]:
+        if latest["digest"] == digest:
+            return latest["id"]
+        raise ValueError("An equal or newer observation already exists")
+    row_id = db.uid("inv_")
+    conn.execute(
+        "INSERT INTO inventory_history(id,asset_id,source,observed,scan_id,digest,payload) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (row_id, asset["id"], source, stamp, scan_id, digest, encoded),
+    )
+    conn.execute(
+        "INSERT INTO audit(id,ts,actor,action,detail,scan_id,project_id) VALUES(?,?,?,?,?,?,?)",
+        (
+            db.uid("aud_"),
+            db.now(),
+            "pipeline" if scan_id else "operator",
+            "inventory.saved",
+            f"{asset['id']} {source} sha256={digest}",
+            scan_id,
+            asset["project_id"],
+        ),
+    )
     return row_id
 
 
@@ -268,4 +272,13 @@ def current(asset_id, source):
         "ORDER BY observed DESC,id DESC LIMIT 2",
         (asset_id, source),
     )
-    return summarize(*rows) if rows else None
+    if not rows:
+        return None
+    from .policies import Review
+
+    asset = db.query_one("SELECT project_id FROM assets WHERE id=?", (asset_id,))
+    if not asset:
+        return None
+    return Review(asset["project_id"]).enrich(
+        summarize(*rows), Snapshot.model_validate_json(rows[0]["payload"])
+    )

@@ -56,6 +56,7 @@ REQUIRE_AUTHORIZATION = _env("REQUIRE_AUTHZ", "1") != "0"
 # Scheduled scans are disabled with ASSAY_SCHEDULER=0 (AEGIS_SCHEDULER also accepted) (tests, CI, one-shot use).
 SCHEDULER_ENABLED = _env("SCHEDULER", "1").strip().lower() not in {
     "0", "false", "no", "off", ""}
+INVENTORY_INBOX = _env("INVENTORY_INBOX","")
 SCHEDULER_INTERVAL = max(5, int(_env("SCHEDULER_INTERVAL", "30")))
 SCHEDULER_TICK_TIMEOUT = 5.0
 

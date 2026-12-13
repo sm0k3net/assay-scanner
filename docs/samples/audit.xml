@@ -1,0 +1,9 @@
+<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="example_baseline">
+  <version>1.0</version>
+  <TestResult id="example" end-time="2025-02-01T12:00:00Z">
+    <profile idref="server"/>
+    <target>server.example.test</target>
+    <rule-result idref="audit"><result>pass</result></rule-result>
+    <rule-result idref="retention"><result>error</result></rule-result>
+  </TestResult>
+</Benchmark>
