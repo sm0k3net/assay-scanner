@@ -36,7 +36,24 @@ Implemented in this milestone:
    - SearchSploit remains correlation-only and never executes an exploit.
    - Regression tests cover cancellation-related behavior, target validation, option secrecy, discovery propagation, port seeding, and service attribution.
 
-Validation: `119 passed, 1 skipped` in the current test suite.
+Validation: `125 passed, 1 skipped` in the current test suite.
+
+## Five-area completion gate
+
+The first five product areas are considered complete for the current bounded,
+authorized assessment scope when the following acceptance criteria are met:
+
+| Area | Completion criteria | Current state |
+|---|---|---|
+| Scan lifecycle, cancellation, recovery | Atomic claim, duplicate-submit protection, cancellation race protection, process restart requeue, durable step/findings state, explicit partial/failed/cancelled outcomes | **Complete for the in-process worker architecture** |
+| Scope and target safety | Immutable target snapshots, strict CIDR/range caps, blocked-address checks for every expanded address, same-origin propagation, no silent target truncation | **Complete for supported target types** |
+| Network discovery | TCP profiles, bounded UDP/both-transport scans, host discovery fallback, port/service/OS/CPE/banner parsing, durable service handoff | **Complete for the implemented Nmap/Naabu/DNSx discovery scope** |
+| Service identification | Canonical aliases, raw service retention, product keys, CPEs, protocol-aware service identity, confidence and provenance | **Complete for supported Nmap service evidence** |
+| Network vulnerability detection | Safe protocol-specific NSE checks, CVE/CVSS correlation, EOL checks, exposure/configuration distinction, bounded output and explicit tool outcomes | **Complete for the curated safe-check scope; not universal plugin parity** |
+
+“Complete” here means the engine is reliable and explicit within its declared
+scope. It does not mean that an open-world scanner can identify every possible
+proprietary protocol, unknown vulnerability, or vendor-specific misconfiguration.
 
 ## Remaining work before production release
 

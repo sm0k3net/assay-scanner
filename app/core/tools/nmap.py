@@ -859,12 +859,13 @@ class NmapTool(BaseTool):
                 return ToolOutcome(ok=False, error=f"could not parse nmap XML: {exc}",
                                    summary={"duration_s": duration(), "errors": errors})
 
-            seen: set[tuple[str, int]] = set()
+            seen: set[tuple[str, int, str]] = set()
             shared_services = ctx.shared.setdefault("services", [])
             if not isinstance(shared_services, list):
                 shared_services = []
                 ctx.shared["services"] = shared_services
-            known_services = {(str(s.get("host")), int(s.get("port") or 0))
+            known_services = {(str(s.get("host")), int(s.get("port") or 0),
+                               str(s.get("protocol") or "tcp"))
                               for s in shared_services if isinstance(s, dict)}
             shared_urls = ctx.shared.setdefault("urls", [])
             if not isinstance(shared_urls, list):
@@ -888,13 +889,14 @@ class NmapTool(BaseTool):
                         row = {k: v for k, v in p.items() if k != "scripts"}
                         row["host"] = host
                         port_table.append(row)
-                    key = (host, int(p["port"]))
+                    protocol = str(p.get("protocol") or "tcp")
+                    key = (host, int(p["port"]), protocol)
                     if key in known_services:
                         continue
                     known_services.add(key)
                     shared_services.append({
                         "host": host, "port": int(p["port"]),
-                        "protocol": p.get("protocol", "tcp"),
+                        "protocol": protocol,
                         "service": p.get("service", ""),
                         "product": p.get("product", ""),
                         "version": p.get("version", ""),
@@ -905,7 +907,7 @@ class NmapTool(BaseTool):
                     if url not in shared_urls:
                         shared_urls.append(url)
                 for p in record.get("ports") or []:
-                    key = (host, int(p["port"]))
+                    key = (host, int(p["port"]), str(p.get("protocol") or "tcp"))
                     if key in seen:
                         continue
                     classified = _classify_port(p)

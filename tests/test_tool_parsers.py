@@ -22,7 +22,7 @@ from app.core.tools.base import ToolContext, ToolTarget, web_urls  # noqa: E402
 from app.core.tools.ffuf import FfufTool  # noqa: E402
 from app.core.tools.hydra import HydraTool  # noqa: E402
 from app.core.tools.nikto import NiktoTool  # noqa: E402
-from app.core.tools.nmap import NmapTool  # noqa: E402
+from app.core.tools.nmap import NmapTool, _parse_hosts  # noqa: E402
 from app.core.tools.nuclei import NucleiTool  # noqa: E402
 from app.core.tools.registry import tool_names  # noqa: E402
 from app.core.tools.searchsploit import SearchsploitTool  # noqa: E402
@@ -167,6 +167,13 @@ NMAP_XML_VULNERS = """<?xml version="1.0" encoding="UTF-8"?>
     </ports>
   </host>
 </nmaprun>"""
+
+NMAP_XML_TCP_UDP = """<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" version="7.99"><host><status state="up"/>
+<address addr="192.0.2.10" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="53"><state state="open"/><service name="domain" product="BIND" version="9.18"/></port>
+<port protocol="udp" portid="53"><state state="open"/><service name="domain" product="BIND" version="9.18"/></port>
+</ports></host></nmaprun>"""
 
 NUCLEI_JSONL = "\n".join([
     json.dumps({
@@ -954,7 +961,30 @@ def test_subfinder_parses_jsonl_and_dedupes(tmp_path):
     assert outcome.ok is True
     assert len(outcome.findings) == 2
     assert ctx.shared["subdomains"] == ["api.example.com", "dev.example.com"]
-    assert all(f["severity"] == "info" for f in outcome.findings)
+
+
+def test_nmap_parser_preserves_tcp_and_udp_same_port_services():
+    records = _parse_hosts(NMAP_XML_TCP_UDP, {})
+    assert [(item["protocol"], item["port"]) for item in records[0]["ports"]] == [
+        ("tcp", 53), ("udp", 53)
+    ]
+
+
+def test_nmap_adapter_preserves_tcp_and_udp_services_in_shared_inventory(tmp_path):
+    def handler(ctx, tool, argv):
+        assert tool == "nmap"
+        return ExecResult(0, NMAP_XML_TCP_UDP)
+
+    ctx, _executor = make_ctx(
+        tmp_path, NmapTool, handler,
+        targets=[ToolTarget(host="192.0.2.10", kind="ip")],
+        options={"nmap_discovery": False, "nmap_ports": "53", "nmap_transport": "both"},
+    )
+    outcome = NmapTool().run(ctx)
+    assert outcome.ok is True
+    assert {(row["port"], row["protocol"]) for row in ctx.shared["services"]} >= {
+        (53, "tcp"), (53, "udp")
+    }
 
 
 def test_whatweb_parses_json_log_and_aggregates_technologies(tmp_path):

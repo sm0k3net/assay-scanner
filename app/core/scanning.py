@@ -42,8 +42,10 @@ class ScanManager:
             if existing is not None and not existing.done():
                 return
             self._ensure_pool()
-        future = self.pool.submit(self._run, scan_id)
-        with self._lock:
+            # Register the future while still holding the same lock used by
+            # duplicate submitters. The worker may start immediately, but it
+            # cannot race a second submit into this critical section.
+            future = self.pool.submit(self._run, scan_id)
             self.futures[scan_id] = future
 
     def _run(self, scan_id: str) -> None:

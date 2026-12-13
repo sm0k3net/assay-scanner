@@ -20,6 +20,12 @@ def test_small_cidr_includes_all_hosts_including_slash31():
     assert parse_target("192.0.2.0/31", 10).hosts == ["192.0.2.0", "192.0.2.1"]
 
 
+def test_cidr_over_host_cap_is_rejected_instead_of_silently_truncated():
+    parsed = parse_target("192.0.2.0/24", 10)
+    assert not parsed.valid
+    assert "host limit" in (parsed.error or "")
+
+
 def test_expanded_range_validates_every_address():
     parsed = parse_target("169.254.169.254-169.254.169.255", 10)
     assert not parsed.valid

@@ -180,10 +180,19 @@ def parse_target(raw: str, max_hosts: int | None = None) -> ParsedTarget:
             net = ipaddress.ip_network(value, strict=False)
         except ValueError:
             return ParsedTarget(original, "cidr", value, "", error="invalid CIDR notation")
-        if net.num_addresses > max_hosts * 8:
+        # ``network.hosts()`` excludes network/broadcast addresses for the
+        # ordinary IPv4 case, but includes both members of /31 and the single
+        # member of /32. Calculate the actual expansion size before applying
+        # the cap; otherwise _expand_cidr would return a truncated list and the
+        # operator could unknowingly scan only part of the requested scope.
+        if net.version == 4 and net.prefixlen < 31:
+            expansion_size = max(0, net.num_addresses - 2)
+        else:
+            expansion_size = net.num_addresses
+        if expansion_size > max_hosts:
             return ParsedTarget(original, "cidr", str(net), str(net.network_address),
-                                error=f"CIDR too large ({net.num_addresses} addresses); "
-                                      f"split it or raise the host limit")
+                                error=f"CIDR too large for host limit of {max_hosts} "
+                                      f"({expansion_size} usable addresses)")
         hosts = _expand_cidr(net, max_hosts)
         if len(hosts) > max_hosts:
             return ParsedTarget(original, "cidr", str(net), str(net.network_address),
