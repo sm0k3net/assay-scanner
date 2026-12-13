@@ -51,6 +51,7 @@ function dateFrom(days) {
 }
 
 const extra = {
+  deadline: ["Due date", [["overdue","Past due"],["unset","No valid date"]]],
   validation: ["Validation", [["validated","Validated"],["correlated","Correlated"],["observed","Observed"],["not_applicable","Not applicable"]]],
   min_cvss: ["CVSS", [["4","4+"],["7","7+"],["9","9+"]]],
   min_epss: ["EPSS", [["0.01","1%+"],["0.1","10%+"],["0.5","50%+"],["0.9","90%+"]]],
@@ -288,6 +289,7 @@ export async function findingsView(ctx) {
     </div>
   </div>
 
+  <section id="f-overview" aria-label="Finding overview" aria-live="polite"></section>
   <div class="review-shortcuts" role="group" aria-label="Finding presets">
     ${Object.keys(presets).map(label=>`<button type="button" data-view="${label}">${label}</button>`).join("")}
     <button type="button" id="f-pin">${icon("bookmark")}Save view</button>
@@ -402,6 +404,34 @@ export async function findingsView(ctx) {
     }, { replace: true });
   }
 
+  const overview=outlet.querySelector("#f-overview");
+  const metrics=[
+    ["critical","Critical","severity",["critical"]],
+    ["high","High","severity",["high"]],
+    ["exploited","Known exploited","kev","1"],
+    ["overdue","Past due","deadline","overdue"],
+    ["unassigned","Unassigned","owner","unassigned"]
+  ];
+  function overviewCards(data) {
+    const headline=state.status==="open"?"Open findings":"Matching findings";
+    overview.innerHTML=`<div class="finding-total"><span>${headline}</span>
+      <strong>${fmtNumber(data.total)}</strong>
+      <small>${fmtNumber(data.hosts)} distinct hosts${data.oldest?" · Oldest "+esc(timeAgo(data.oldest)):""}</small></div>
+      ${metrics.map(([key,label,field,value])=>{
+        const pressed=String(state[field])===String(value);
+        return `<button type="button" data-metric="${key}" aria-pressed="${pressed}" ${!pressed&&!data[key]?"disabled":""}>
+          <span>${label}</span><strong>${fmtNumber(data[key])}</strong>
+          <small>${pressed?"Remove filter":data.total?Math.round(data[key]*100/data.total)+"% of results":"—"}</small>
+        </button>`;
+      }).join("")}`;
+  }
+  overview.onclick=e=>{
+    const button=e.target.closest("[data-metric]");
+    if(!button) return;
+    const [, ,key,value]=metrics.find(m=>m[0]===button.dataset.metric);
+    const selected=button.getAttribute("aria-pressed")==="true";
+    setView({[key]:selected?(Array.isArray(value)?[]:""):Array.isArray(value)?[...value]:value});
+  };
   function renderChips() {
     const chips = [];
     for (const [k,[label,options]] of Object.entries(extra)) {
@@ -421,7 +451,7 @@ export async function findingsView(ctx) {
     if (state.date) chips.push(filterChip("Date", DATE_OPTIONS.find(([v]) => v === state.date)?.[1] || state.date, "date"));
     chipsEl.innerHTML = chips.length
       ? `${chips.join("")}<button class="chip-clear" type="button" id="f-clear">Clear all</button>`
-      : `<span class="small muted">Open findings · default view</span>`;
+      : `<span class="small muted">Open only · select a count above to narrow the list</span>`;
     chipsEl.querySelector("#f-clear")?.addEventListener("click", clearFilters);
     outlet.querySelector("#f-export").setAttribute("href", api.findingsExportUrl(apiParams(state, { paging: false })));
   }
@@ -638,6 +668,7 @@ export async function findingsView(ctx) {
       items = append ? items.concat(incoming) : incoming;
       total = Number(response?.total ?? items.length);
       facets = response?.facets || null;
+      if(response.summary) overviewCards(response.summary);
       const toolSelect=outlet.querySelector("#f-tool");
       const tools=new Set([...TOOL_OPTIONS,...Object.keys(facets?.tool||{}),state.tool]);
       toolSelect.replaceChildren(new Option("Any tool",""));
@@ -656,6 +687,7 @@ export async function findingsView(ctx) {
       renderChips();
     } catch (error) {
       if (error?.name === "AbortError") return;
+      overview.replaceChildren();
       tableEl.innerHTML = errorCard(error.message, { title: "Findings could not load" });
       tableEl.querySelector("[data-retry]")?.addEventListener("click", () => load());
       countEl.textContent = "—";

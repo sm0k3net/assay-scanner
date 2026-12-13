@@ -37,6 +37,11 @@ def check_console(url, key):
         page.click('[data-remove-filter="day"]')
         page.wait_for_selector('[data-remove-filter="day"]', state="detached")
         page.goto(url + "/#/findings")
+        page.click("[data-metric=high]")
+        page.wait_for_selector('[data-metric=high][aria-pressed=true]')
+        assert "severity=high" in page.locator("#f-export").get_attribute("href")
+        page.click("[data-metric=high]")
+        page.wait_for_selector('[data-metric=high][aria-pressed=false]')
         page.fill("#f-q", 'host:finance.example.test port:443 owner:"Web Team"')
         page.wait_for_selector('[data-remove-filter="q"]')
         page.click("#f-more")
@@ -110,16 +115,23 @@ def check_console(url, key):
         page.locator("[data-ack]").first.click()
         page.get_by_text("1 open · 1 feeds", exact=False).wait_for()
         page.locator("[data-lifecycle] summary").click()
-        page.locator("[data-lifecycle]").get_by_text("finance.example.test").wait_for()
+        page.locator("[data-lifecycle]").get_by_text("finance.example.test").first.wait_for()
         page.goto(url + "/#/assets/demoasset")
         sample = Path(__file__).resolve().parents[1] / "docs/samples/management.json"
         page.locator("#software input[type=file]").set_input_files(str(sample))
         page.get_by_text("Example Desktop", exact=False).first.wait_for()
+        page.locator(".audit-checks summary").first.click()
+        page.get_by_label("Filter checks").select_option("fail")
+        assert page.locator(".audit-checks [data-result]:visible").count() == 1
         page.get_by_label("Software filter").select_option("advisories")
         page.get_by_text("1–1 of 1").wait_for()
         with page.expect_download() as download:
             page.get_by_text("Download review").click()
         assert "DEMO-001" in download.value.path().read_text()
+        page.goto(url + "/#/assets?project=demo")
+        page.wait_for_selector(".asset-glyph.windows")
+        page.wait_for_selector(".asset-ports")
+        assert page.evaluate("document.body.scrollWidth") <= 390
         page.goto(url + "/#/reports")
         page.click("#rp-inventory")
         page.wait_for_selector("#rp-table a[download]")
@@ -156,6 +168,8 @@ if __name__ == "__main__":
             with sqlite3.connect(env["ASSAY_DB_PATH"]) as conn:
                 conn.execute("INSERT INTO projects(id,name) VALUES('demo','Inventory QA')")
                 conn.execute("INSERT INTO assets(id,project_id,host) VALUES('demoasset','demo','finance.example.test')")
+                conn.execute("""INSERT INTO asset_services(id,asset_id,port,protocol,service)
+                                VALUES('demo-service','demoasset',443,'tcp','HTTPS')""")
                 for i in range(65):
                     conn.execute("""INSERT INTO scans(id,name,project_id,profile,status,created_at)
                                   VALUES(?,?,'demo','standard',?,strftime('%Y-%m-%dT%H:%M:%S+00:00','now',?))""",

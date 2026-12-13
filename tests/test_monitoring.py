@@ -347,3 +347,90 @@ def test_benchmark_draft():
     ):
         with pytest.raises(ValueError):
             draft(xml, dict(manifest, **change))
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+def test_host_review(site, platform):
+    c, pid, url = site
+    aid = db.uid("ast_")
+    db.insert("assets", dict(id=aid, project_id=pid, host="finance.example.test"))
+    path = f"/api/assets/{aid}/inventory"
+    policy = sample("host-policy")
+    assert c.put(url + "/policy", json=policy).is_success
+    profile = next(p for p in policy["host_profiles"] if p["platform"] == platform)
+    snap = sample("management")
+    snap.update(
+        platform=platform,
+        product=profile["product"],
+        release=profile["release"],
+        complete=False,
+    )
+    svc = profile["rules"][0]["name"]
+    fact = dict(service=svc, name="running", value=False, evidence="Export record 5")
+    snap["settings"] = [
+        fact,
+        dict(name="audit_retention_days", value=90, evidence="Export record 6"),
+    ]
+    assert c.post(path, json=dict(snap, settings=[fact, fact])).status_code == 422
+    assert c.post(path, json=snap).is_success
+
+    def checks():
+        data = c.get(path).json()["snapshot"]["configuration"]
+        return {v["rule"]: v for v in data["checks"]}
+
+    result = checks()
+    assert result["AUD-01"]["result"] == "fail"
+    assert result["AUD-02"]["result"] == "pass"
+    assert result["PKG-01"]["result"] == "pass"
+    assert result["PKG-02"]["result"] == "unknown"
+    snap.update(observed_at="2025-02-01T12:00:00Z", complete=True)
+    fact["value"] = True
+    assert c.post(path, json=snap).is_success
+    result = checks()
+    assert result["PKG-02"]["result"] == "pass"
+    assert result["AUD-01"]["prior"] == "fail" and result["AUD-01"]["result"] == "pass"
+    assert "fail → pass" in c.get(path + "/report").text
+    row = c.get(
+        "/api/assets", params={"project_id": pid, "os_family": platform}
+    ).json()["items"][0]
+    assert row["os_source"] == "management" and row["os_name"] == profile["product"]
+
+
+def test_arf_and_standalone(site):
+    c, pid, url = site
+    aid = db.uid("ast_")
+    db.insert("assets", dict(id=aid, project_id=pid, host="server.example.test"))
+    path = f"/api/assets/{aid}/inventory/"
+    assert c.put(url + "/policy", json=sample("policy")).is_success
+    xml = (samples / "audit.xml").read_text()
+    test = (
+        xml[xml.index("<TestResult") : xml.index("</Benchmark>")]
+        .replace(
+            "<TestResult id=",
+            '<TestResult xmlns="http://checklists.nist.gov/xccdf/1.2" version="1.0" id=',
+        )
+        .replace("<profile", '<benchmark id="example_baseline"/><profile')
+    )
+
+    def arf(*nodes):
+        content = "".join(
+            "<report><content>" + n + "</content></report>" for n in nodes
+        )
+        return (
+            '<asset-report-collection xmlns="http://scap.nist.gov/schema/asset-reporting-format/1.1"><reports>'
+            + content
+            + "</reports></asset-report-collection>"
+        )
+
+    assert c.post(path + "xccdf", json={"xml": arf(test, test)}).status_code == 422
+    assert (
+        c.post(
+            path + "xccdf", json={"xml": test.replace('version="1.0"', "")}
+        ).status_code
+        == 422
+    )
+    assert c.post(path + "xccdf", json={"xml": test}).is_success
+    newer = test.replace("2025-02", "2025-03")
+    both = arf(newer, (samples / "oval.xml").read_text())
+    for kind in ("oval", "xccdf"):
+        assert c.post(path + kind, json={"xml": both}).is_success

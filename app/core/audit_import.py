@@ -30,16 +30,47 @@ def parse(xml):
     return root
 
 
+ARF = "{http://scap.nist.gov/schema/asset-reporting-format/1.1}"
+OVAL = "{http://oval.mitre.org/XMLSchema/oval-results-5}"
+
+
+def report_content(root, tags):
+    if root.tag != ARF + "asset-report-collection":
+        return root
+    matches = [
+        node
+        for node in root.findall(ARF + "reports/" + ARF + "report/" + ARF + "content/*")
+        if node.tag in tags
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            "Expected exactly one matching ARF report. Export one system and assessment at a time."
+        )
+    return matches[0]
+
+
 def ingest(asset, xml):
-    root = parse(xml)
-    if root.tag != NS + "Benchmark":
-        raise ValueError("Expected XCCDF 1.2 Benchmark")
-    test = one(root, "TestResult")
+    root = report_content(parse(xml), {NS + "Benchmark", NS + "TestResult"})
+    if root.tag == NS + "Benchmark":
+        test = one(root, "TestResult")
+        benchmark = root.get("id")
+        revision = (one(root, "version").text or "").strip()
+        if test.get("version") and test.get("version") != revision:
+            raise ValueError("Conflicting benchmark version")
+        refs = test.findall(NS + "benchmark")
+        if len(refs) > 1 or (refs and refs[0].get("id", benchmark) != benchmark):
+            raise ValueError("Conflicting benchmark ID")
+    elif root.tag == NS + "TestResult":
+        test = root
+        benchmark = one(test, "benchmark").get("id")
+        revision = test.get("version")
+        if not benchmark or not revision:
+            raise ValueError("Standalone TestResult requires benchmark ID and version")
+    else:
+        raise ValueError("Expected XCCDF 1.2 Benchmark or TestResult")
     target = (one(test, "target").text or "").strip()
     if canonical(target) != canonical(asset["host"]):
         raise ValueError("Target does not match asset")
-    benchmark = root.get("id")
-    revision = (one(root, "version").text or "").strip()
     profile = one(test, "profile").get("idref")
     review = Review(asset["project_id"])
     matches = [
@@ -132,8 +163,8 @@ def save(asset, p, checks, stamp, digest, unmapped, source):
 
 def ingest_oval(asset, xml):
     """Only consume embedded compliance results, never evaluate XML instructions."""
-    root = parse(xml)
-    r = "{http://oval.mitre.org/XMLSchema/oval-results-5}"
+    root = report_content(parse(xml), {OVAL + "oval_results"})
+    r = OVAL
     d = "{http://oval.mitre.org/XMLSchema/oval-definitions-5}"
     s = "{http://oval.mitre.org/XMLSchema/oval-system-characteristics-5}"
     common = "{http://oval.mitre.org/XMLSchema/oval-common-5}"

@@ -704,3 +704,22 @@ def test_enrich_and_intel_refresh(client, monkeypatch):
         response = client.post(path)
         assert response.status_code == 503
         assert "intel" in response.json()["detail"].lower()
+
+
+def test_findings_summary_and_service_previews(client):
+    data = client.get("/api/assets", params={"project_id": VP}).json()
+    asset = _asset_by_host(data["items"], "app.example.com")
+    assert [s["port"] for s in asset["service_preview"]] == [22, 443]
+    for severity in ("critical", "high"):
+        _finding(f"metric_{severity}", VS1, VP, host=asset["host"], severity=severity,
+                 fingerprint=f"metric_{severity}", tool="metric-test",
+                 due_date="2000-01-01" if severity == "high" else "")
+    params = {"asset_id": asset["id"], "tool": "metric-test", "status": "open", "limit": 1}
+    response = client.get("/api/findings", params=params).json()
+    summary = response["summary"]
+    assert len(response["items"]) == 1 and summary["total"] == 2
+    assert summary["high"] == summary["critical"] == summary["overdue"] == 1
+    params["deadline"] = "overdue"
+    assert client.get("/api/findings", params=params).json()["total"] == 1
+    csv = client.get("/api/findings/export", params=params).text
+    assert "metric_high" in csv and "metric_critical" not in csv

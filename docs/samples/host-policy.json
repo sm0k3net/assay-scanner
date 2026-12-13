@@ -1,0 +1,237 @@
+{
+  "revision": "Example only",
+  "host_profiles": [
+    {
+      "platform": "windows",
+      "product": "Windows Server",
+      "release": "2019",
+      "benchmark": "Illustrative host review",
+      "profile": "Managed host",
+      "revision": "1",
+      "rules": [
+        {
+          "rule": "AUD-01",
+          "title": "Audit service running",
+          "kind": "service",
+          "name": "EventLog",
+          "expected": true,
+          "setting": "running",
+          "remediation": "Review the service state with the system owner."
+        },
+        {
+          "rule": "AUD-02",
+          "title": "Audit retention in days",
+          "kind": "system",
+          "name": "audit_retention_days",
+          "expected": 90,
+          "comparison": "ge"
+        },
+        {
+          "rule": "AUD-03",
+          "title": "Audit service enabled at startup",
+          "kind": "service",
+          "name": "EventLog",
+          "expected": true,
+          "setting": "enabled"
+        },
+        {
+          "rule": "AUD-04",
+          "title": "Central audit delivery",
+          "kind": "system",
+          "name": "log_forwarding",
+          "expected": true
+        },
+        {
+          "rule": "TIME-01",
+          "title": "Time service running",
+          "kind": "service",
+          "name": "W32Time",
+          "expected": true,
+          "setting": "running"
+        },
+        {
+          "rule": "TIME-02",
+          "title": "Approved time source",
+          "kind": "service",
+          "name": "W32Time",
+          "expected": true,
+          "setting": "approved_source"
+        },
+        {
+          "rule": "PKG-01",
+          "title": "Approved agent build",
+          "kind": "package_version",
+          "name": "Example Agent",
+          "expected": "8.1"
+        },
+        {
+          "rule": "PKG-02",
+          "title": "Retired package absent",
+          "kind": "package_present",
+          "name": "Example Retired",
+          "expected": false
+        },
+        {
+          "rule": "PKG-03",
+          "title": "Managed desktop installation",
+          "kind": "package_present",
+          "name": "Example Desktop",
+          "expected": true,
+          "architecture": "x64"
+        },
+        {
+          "rule": "SYS-01",
+          "title": "Encrypted system volume",
+          "kind": "system",
+          "name": "volume_encrypted",
+          "expected": true
+        },
+        {
+          "rule": "SYS-02",
+          "title": "Screen lock timeout in seconds",
+          "kind": "system",
+          "name": "lock_seconds",
+          "expected": 900,
+          "comparison": "le"
+        },
+        {
+          "rule": "SYS-03",
+          "title": "Firewall policy enabled",
+          "kind": "system",
+          "name": "firewall_enabled",
+          "expected": true
+        },
+        {
+          "rule": "SYS-04",
+          "title": "Updates managed",
+          "kind": "system",
+          "name": "updates_managed",
+          "expected": true
+        },
+        {
+          "rule": "SYS-05",
+          "title": "Backup restoration verified",
+          "kind": "system",
+          "name": "restore_verified",
+          "expected": true
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "product": "Example Linux",
+      "release": "1",
+      "benchmark": "Illustrative host review",
+      "profile": "Managed host",
+      "revision": "1",
+      "rules": [
+        {
+          "rule": "AUD-01",
+          "title": "Audit service running",
+          "kind": "service",
+          "name": "auditd",
+          "expected": true,
+          "setting": "running",
+          "remediation": "Review the service state with the system owner."
+        },
+        {
+          "rule": "AUD-02",
+          "title": "Audit retention in days",
+          "kind": "system",
+          "name": "audit_retention_days",
+          "expected": 90,
+          "comparison": "ge"
+        },
+        {
+          "rule": "AUD-03",
+          "title": "Audit service enabled at startup",
+          "kind": "service",
+          "name": "auditd",
+          "expected": true,
+          "setting": "enabled"
+        },
+        {
+          "rule": "AUD-04",
+          "title": "Central audit delivery",
+          "kind": "system",
+          "name": "log_forwarding",
+          "expected": true
+        },
+        {
+          "rule": "TIME-01",
+          "title": "Time service running",
+          "kind": "service",
+          "name": "chronyd",
+          "expected": true,
+          "setting": "running"
+        },
+        {
+          "rule": "TIME-02",
+          "title": "Approved time source",
+          "kind": "service",
+          "name": "chronyd",
+          "expected": true,
+          "setting": "approved_source"
+        },
+        {
+          "rule": "PKG-01",
+          "title": "Approved agent build",
+          "kind": "package_version",
+          "name": "Example Agent",
+          "expected": "8.1"
+        },
+        {
+          "rule": "PKG-02",
+          "title": "Retired package absent",
+          "kind": "package_present",
+          "name": "Example Retired",
+          "expected": false
+        },
+        {
+          "rule": "PKG-03",
+          "title": "Managed desktop installation",
+          "kind": "package_present",
+          "name": "Example Desktop",
+          "expected": true,
+          "architecture": "x64"
+        },
+        {
+          "rule": "SYS-01",
+          "title": "Encrypted system volume",
+          "kind": "system",
+          "name": "volume_encrypted",
+          "expected": true
+        },
+        {
+          "rule": "SYS-02",
+          "title": "Screen lock timeout in seconds",
+          "kind": "system",
+          "name": "lock_seconds",
+          "expected": 900,
+          "comparison": "le"
+        },
+        {
+          "rule": "SYS-03",
+          "title": "Firewall policy enabled",
+          "kind": "system",
+          "name": "firewall_enabled",
+          "expected": true
+        },
+        {
+          "rule": "SYS-04",
+          "title": "Updates managed",
+          "kind": "system",
+          "name": "updates_managed",
+          "expected": true
+        },
+        {
+          "rule": "SYS-05",
+          "title": "Backup restoration verified",
+          "kind": "system",
+          "name": "restore_verified",
+          "expected": true
+        }
+      ]
+    }
+  ]
+}

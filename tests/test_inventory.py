@@ -53,7 +53,10 @@ def test_management_review(asset):
     )
     assert "&lt;script&gt;" in report.text and "<script>" not in report.text
     assert client.get(url + "/report?source=ssh").status_code == 404
-    assert client.get(f"/api/assets/{aid}").json()["os_support"]["state"] == "unknown"
+    detail = client.get(f"/api/assets/{aid}").json()
+    assert detail["os_source"] == "management"
+    assert detail["os_family"] == "windows"
+    assert detail["os_support"]["end"] == "2029-01-09"
 
 
 def test_boundaries(asset):

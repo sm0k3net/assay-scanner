@@ -118,7 +118,15 @@ def identity(item):
     return item.name.casefold(), item.architecture.casefold()
 
 
+class Setting(Record):
+    service: Label | None = None
+    name: Label
+    value: StrictBool | StrictInt | Label
+    evidence: Evidence
+
+
 class Snapshot(Record):
+    settings: list[Setting] = Field(default_factory=list, max_length=5000)
     host: Label
     platform: Literal["linux", "windows"]
     product: Label
@@ -137,7 +145,11 @@ class Snapshot(Record):
         self.observed_at = self.observed_at.astimezone(timezone.utc)
         if len({identity(p) for p in self.packages}) != len(self.packages):
             raise ValueError("Duplicate software name and architecture")
-        if not self.packages and (self.complete or not self.baseline):
+        if len({(s.service, s.name) for s in self.settings}) != len(self.settings):
+            raise ValueError("Duplicate configuration observation")
+        if not self.packages and (
+            self.complete or not (self.baseline or self.settings)
+        ):
             raise ValueError("Empty collections cannot establish package coverage")
         return self
 
@@ -153,7 +165,11 @@ def store_snapshot(conn, asset, snapshot, *, scan_id=None, source="management"):
         raise ValueError("The observation does not match the asset")
     source = "ssh" if scan_id else source
     encoded = json.dumps(
-        snapshot.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        snapshot.model_dump(
+            mode="json", exclude={} if snapshot.settings else {"settings"}
+        ),
+        sort_keys=True,
+        separators=(",", ":"),
     )
     digest = hashlib.sha256(encoded.encode()).hexdigest()
     stamp = snapshot.observed_at.isoformat(timespec="microseconds")
@@ -280,6 +296,32 @@ def current(asset_id, source):
     asset = db.query_one("SELECT project_id FROM assets WHERE id=?", (asset_id,))
     if not asset:
         return None
-    return Review(asset["project_id"]).enrich(
-        summarize(*rows), Snapshot.model_validate_json(rows[0]["payload"])
-    )
+    review = Review(asset["project_id"])
+    snap = Snapshot.model_validate_json(rows[0]["payload"])
+    result = review.enrich(summarize(*rows), snap)
+    if len(rows) == 2 and (result.get("configuration") or source in ("oval", "xccdf")):
+        prior = Snapshot.model_validate_json(rows[1]["payload"])
+        if (prior.platform, prior.product, prior.release) == (
+            snap.platform,
+            snap.product,
+            snap.release,
+        ):
+            old = review.enrich(summarize(rows[1]), prior)
+            for key in ("configuration", "baseline"):
+                current = result.get(key)
+                previous = old.get(key)
+                if (
+                    not current
+                    or not previous
+                    or any(
+                        current[k] != previous[k]
+                        for k in ("benchmark", "profile", "revision", "basis")
+                    )
+                    or current["basis"] != "project profile"
+                ):
+                    continue
+                statuses = {c["rule"]: c["result"] for c in previous["checks"]}
+                current["compared_at"] = rows[1]["observed"]
+                for check in current["checks"]:
+                    check["prior"] = statuses.get(check["rule"])
+    return result

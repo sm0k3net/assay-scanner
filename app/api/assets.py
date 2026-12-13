@@ -25,8 +25,30 @@ _ASSET_SELECT = """SELECT a.*, p.name AS project_name,
     FROM assets a LEFT JOIN projects p ON p.id = a.project_id"""
 
 
+# Use management observations only to fill missing identity. Keep scan views separate.
+_CURRENT = """assets a LEFT JOIN inventory_history i ON i.id=(
+    SELECT h.id FROM inventory_history h WHERE h.asset_id=a.id AND h.source='management'
+    ORDER BY h.observed DESC,h.id DESC LIMIT 1)"""
+_OS = """coalesce(nullif(a.os_name,''),json_extract(i.payload,'$.product'),'')"""
+_FAMILY = f"""CASE
+    WHEN lower(a.os_family) NOT IN ('','unknown','other') THEN lower(a.os_family)
+    WHEN lower({_OS}) LIKE '%windows%' THEN 'windows'
+    WHEN lower({_OS}) LIKE '%linux%' OR lower({_OS}) LIKE 'ubuntu%'
+      OR lower({_OS}) LIKE 'debian%' OR lower({_OS}) LIKE 'fedora%'
+      OR lower({_OS}) LIKE 'centos%' OR lower({_OS}) LIKE 'rhel%' THEN 'linux'
+    WHEN lower({_OS}) LIKE 'macos%' OR lower({_OS}) LIKE 'mac os%' THEN 'macos'
+    WHEN coalesce(a.os_name,'')='' THEN coalesce(json_extract(i.payload,'$.platform'),'unknown')
+    ELSE coalesce(nullif(lower(a.os_family),''),'other') END"""
+_CURRENT_SELECT = f"""SELECT a.*, p.name AS project_name, {_FAMILY} AS family_hint,
+    {_OS} AS system_name, CASE WHEN coalesce(a.os_name,'')=''
+    THEN json_extract(i.payload,'$.release') ELSE a.os_version END AS system_version,
+    CASE WHEN coalesce(a.os_name,'')='' AND i.id IS NOT NULL THEN 'management'
+         ELSE a.source END AS system_source
+    FROM {_CURRENT} LEFT JOIN projects p ON p.id=a.project_id"""
+
+
 def _asset_row(asset_id: str) -> dict:
-    row = db.query_one(f"{_ASSET_SELECT} WHERE a.id = ?", (asset_id,))
+    row = db.query_one(f"{_CURRENT_SELECT} WHERE a.id = ?", (asset_id,))
     if not row:
         raise HTTPException(404, "asset not found")
     return row
@@ -107,8 +129,10 @@ def serialize_asset(row: dict, by_asset: dict | None = None,
         "project_name": row.get("project_name") or "",
         "host": row.get("host") or "", "ip": row.get("ip") or "",
         "hostname": row.get("hostname") or "",
-        "os_family": row.get("os_family") or "", "os_name": row.get("os_name") or "",
-        "os_version": row.get("os_version") or "",
+        "os_family": row.get("family_hint") or row.get("os_family") or "",
+        "os_name": row.get("system_name", row.get("os_name")) or "",
+        "os_source": row.get("system_source") or "",
+        "os_version": row.get("system_version", row.get("os_version")) or "",
         "os_accuracy": int(row.get("os_accuracy") or 0),
         "owner": row.get("owner") or "",
         "criticality": row.get("criticality") or "medium",
@@ -135,10 +159,10 @@ def _conditions(project_id: str | None, q: str | None, os_family: str | None,
     if q:
         like = f"%{q}%"
         conditions.append(("q", "(a.host LIKE ? OR a.ip LIKE ? OR a.hostname LIKE ? "
-                                "OR a.owner LIKE ?)", [like] * 4))
+                                f"OR a.owner LIKE ? OR {_OS} LIKE ?)", [like] * 5))
     families = [value.lower() for value in db.parse_csv(os_family)]
     if families:
-        conditions.append(("os_family", f"lower(a.os_family) IN "
+        conditions.append(("os_family", f"({_FAMILY}) IN "
                                         f"({','.join('?' for _ in families)})", families))
     levels = [value.lower() for value in db.parse_csv(criticality)]
     if levels:
@@ -155,8 +179,8 @@ def _facet_counts(conditions: list[tuple[str, str, list]], column: str,
                   exclude: str, template: dict | None = None) -> dict:
     facet = dict(template or {})
     clause, params = db.build_where(conditions, exclude=exclude)
-    rows = db.query(f"SELECT lower(a.{column}) AS k, COUNT(*) AS c FROM assets a {clause} "
-                    f"GROUP BY lower(a.{column})", params)
+    field = _FAMILY if column == "os_family" else f"lower(a.{column})"
+    rows = db.query(f"SELECT {field} AS k, COUNT(*) AS c FROM {_CURRENT} {clause} GROUP BY k", params)
     for row in rows:
         key = row["k"] or "unknown"
         facet[key] = facet.get(key, 0) + int(row["c"])
@@ -166,7 +190,7 @@ def _facet_counts(conditions: list[tuple[str, str, list]], column: str,
 def _project_facet(conditions: list[tuple[str, str, list]]) -> dict:
     clause, params = db.build_where(conditions, exclude="project")
     rows = db.query(f"SELECT a.project_id AS id, p.name AS name, COUNT(*) AS c "
-                    f"FROM assets a LEFT JOIN projects p ON p.id = a.project_id "
+                    f"FROM {_CURRENT} LEFT JOIN projects p ON p.id = a.project_id "
                     f"{clause} GROUP BY a.project_id, p.name ORDER BY c DESC", params)
     return {row["id"]: {"id": row["id"], "name": row["name"] or "",
                         "count": int(row["c"])} for row in rows}
@@ -194,23 +218,27 @@ def list_assets(project_id: str | None = None, q: str | None = None,
     offset = max(0, int(offset or 0))
     conditions = _conditions(project_id, q, os_family, criticality, exposure)
     clause, params = db.build_where(conditions)
-    total_row = db.query_one(f"SELECT COUNT(*) AS c FROM assets a {clause}", params)
+    total_row = db.query_one(f"SELECT COUNT(*) AS c FROM {_CURRENT} {clause}", params)
     total = int(total_row["c"]) if total_row else 0
-    rows = db.query(f"{_ASSET_SELECT} {clause} "
+    rows = db.query(f"{_CURRENT_SELECT} {clause} "
                     f"ORDER BY a.last_seen DESC, a.host COLLATE NOCASE, a.id "
                     f"LIMIT ? OFFSET ?", (*params, limit, offset))
     by_asset, by_host = _finding_buckets(sorted({row["project_id"] for row in rows}))
     items = [serialize_asset(row, by_asset, by_host) for row in rows]
+    by_id = {a["id"]: [] for a in items}
+    if by_id:
+        marks = ",".join("?" for _ in by_id)
+        for service in db.query(f"""SELECT asset_id,port,protocol,service,product,version,state
+                FROM asset_services WHERE asset_id IN ({marks})""", list(by_id)):
+            by_id[service["asset_id"]].append(service)
     for pid in {a["project_id"] for a in items}:
         extra = monitoring.feed_services(pid)
-        ids = [a["id"] for a in items if a["project_id"] == pid and a["id"] in extra]
-        if not ids:
-            continue
-        marks = ",".join("?" for _ in ids)
-        for s in db.query(f"SELECT asset_id,port,protocol FROM asset_services WHERE asset_id IN ({marks})", ids):
-            extra[s["asset_id"]].pop((s["port"],s["protocol"]), None)
-        for a in items:
-            a["service_count"] += len(extra.get(a["id"], {}))
+        for asset in items:
+            if asset["project_id"] != pid:
+                continue
+            services = by_id[asset["id"]]
+            monitoring.merge_services(services, extra.get(asset["id"], {}))
+            asset.update(service_count=len(services), service_preview=services[:4])
     return {"items": items, "total": total, "limit": limit, "offset": offset,
             "facets": facets(conditions)}
 
@@ -328,16 +356,6 @@ def scan_assets(scan_id: str) -> dict:
         known.add(host.lower())
     by_asset, by_host = _finding_buckets([project_id])
     items = [serialize_asset(row, by_asset, by_host) for row in rows]
-    for pid in {a["project_id"] for a in items}:
-        extra = monitoring.feed_services(pid)
-        ids = [a["id"] for a in items if a["project_id"] == pid and a["id"] in extra]
-        if not ids:
-            continue
-        marks = ",".join("?" for _ in ids)
-        for s in db.query(f"SELECT asset_id,port,protocol FROM asset_services WHERE asset_id IN ({marks})", ids):
-            extra[s["asset_id"]].pop((s["port"],s["protocol"]), None)
-        for a in items:
-            a["service_count"] += len(extra.get(a["id"], {}))
     return {"scan_id": scan_id, "project_id": project_id, "items": items, "total": len(items)}
 
 

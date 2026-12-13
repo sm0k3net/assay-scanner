@@ -16,7 +16,7 @@ const OS_FAMILIES = [
   ["linux", "Linux"],
   ["windows", "Windows"],
   ["network", "Network"],
-  ["unix", "Unix"],
+  ["unix", "Unix"], ["macos","macOS"], ["unknown","Unknown OS"],
   ["other", "Other"],
 ];
 const CRITICALITIES = ["", "critical", "high", "medium", "low"];
@@ -59,16 +59,26 @@ function weight(asset) {
 
 function osLine(asset) {
   const family = asset.os_family || "unknown";
-  const label = asset.os_name || (family === "unknown" ? "Unknown OS" : family);
-  const version = asset.os_version ? ` ${asset.os_version}` : "";
+  const label = asset.os_name || OS_FAMILIES.find(([key])=>key===family)?.[1] || family;
+  const version = asset.os_version && !label.endsWith(asset.os_version) ? ` ${asset.os_version}` : "";
   return { family, label: `${label}${version}`.trim(), version };
 }
 
+const systems = {
+  windows: '<path fill="#0878d1" d="M2 5l9-1.4V12H2zm10.5-1.6L23 2v10H12.5zM2 13.5h9V22l-9-1.4zm10.5 0H23V24l-10.5-1.7z"/>',
+  linux: '<path fill="#18263b" d="M6 10C6 5 7 1 12 1s6 4 6 9c0 3 5 6 4 10-2 4-18 4-20 0-1-4 4-7 4-10Z"/><ellipse cx="12" cy="15" rx="6" ry="7" fill="white"/><g fill="white"><ellipse cx="10" cy="7" rx="1.6" ry="2.4"/><ellipse cx="14" cy="7" rx="1.6" ry="2.4"/></g><circle cx="10" cy="7" r=".8"/><circle cx="14" cy="7" r=".8"/><path fill="#edaa08" d="M8 9l4-2 4 2-4 3zM1 22l4-4 5 5-7 1zm22 0-4-4-5 5 7 1z"/>',
+  macos: '<path fill="#334155" d="M16 5c-2 1-3 1-4 1 0-3 2-5 5-6 0 2 0 3-1 5Zm5 4c-4 3-3 7 1 9-2 5-4 7-7 5-2-1-3-1-6 0C5 25 1 15 3 10c2-4 5-5 9-3 3 0 5-3 9 2Z"/>'
+};
 function glyph(asset) {
-  const family = asset.os_family;
-  const tone = family === "linux" ? "linux" : family === "windows" ? "windows" : "network";
-  const name = family === "windows" ? "grid" : family === "network" ? "globe" : "server";
-  return `<span class="asset-glyph ${tone}">${icon(name)}</span>`;
+  const family=asset.os_family;
+  const art=Object.hasOwn(systems,family)?systems[family]:null;
+  return `<span class="asset-glyph ${art?family:"network"}" aria-hidden="true">${art?`<svg viewBox="0 0 25 25">${art}</svg>`:icon(family==="network"?"globe":"server")}</span>`;
+}
+function endpoints(asset) {
+  const rows=asset.service_preview||[];
+  if(!rows.length) return asset.service_count?fmtNumber(asset.service_count)+" recorded":"No records";
+  return `<div class="asset-ports">${rows.map(s=>`<span title="${esc([s.product,s.version,s.source||s.state].filter(Boolean).join(" · "))}"><b>${esc(String(s.port??"—"))}/${esc(s.protocol||"tcp")}</b> ${esc(s.service||s.product||"Unknown")}</span>`).join("")}
+    ${asset.service_count>rows.length?`<small>+${asset.service_count-rows.length} more</small>`:""}</div>`;
 }
 
 function ownerCell(owner) {
@@ -219,7 +229,7 @@ export async function assetsView(ctx) {
       <div class="table-wrap">
         <table class="data table-stack">
           <thead><tr>
-            <th>Asset</th><th style="width:150px">Project</th><th style="width:160px">Operating system</th><th style="width:76px">Services</th>
+            <th>Asset</th><th style="width:150px">Project</th><th style="width:160px">Operating system</th><th style="width:200px">Ports &amp; services</th>
             <th style="width:158px">Findings</th><th style="width:86px">Risk</th>
             <th style="width:96px">Exposure</th><th style="width:150px">Owner / criticality</th>
             <th style="width:96px">Last seen</th><th style="width:44px"><span class="sr-only">Actions</span></th>
@@ -240,9 +250,9 @@ export async function assetsView(ctx) {
               </td>
               <td data-label="OS">
                 <div class="os-cell"><div class="os-name truncate">${esc(os.label)}</div>
-                <div class="os-version">${asset.eol ? eolBadge(true) : esc(asset.os_accuracy ? `${asset.os_accuracy}% match` : "—")}</div></div>
+                <div class="os-version">${asset.eol ? eolBadge(true) : esc(asset.os_accuracy ? `${asset.os_accuracy}% match` : [os.family,asset.os_source==="management"?"Management":asset.os_source?.startsWith("feed:")?"Feed":""].filter(Boolean).join(" · "))}</div></div>
               </td>
-              <td data-label="Services" class="num">${fmtNumber(asset.service_count)}</td>
+              <td data-label="Services">${endpoints(asset)}</td>
               <td data-label="Findings"><div class="row wrap" style="gap:4px">${severityMini(asset.severity)}</div><div class="tiny faint mt-4">${fmtNumber(asset.finding_count)} total</div></td>
               <td data-label="Risk">${riskPill(risk)}</td>
               <td data-label="Exposure">${exposureChip(asset.exposure)}</td>
@@ -530,7 +540,7 @@ export async function assetView(ctx) {
   ctx.setCrumb([{ label: "Assets", href: "#/assets" }, { label: asset.host }]);
   outlet.innerHTML = `<div class="page-head">
     <div class="page-head-main">
-      <h1 class="page-title">${esc(asset.host)} ${exposureChip(asset.exposure)} ${asset.eol ? eolBadge(true) : ""}</h1>
+      <h1 class="page-title">${glyph(asset)} ${esc(asset.host)} ${exposureChip(asset.exposure)} ${asset.eol ? eolBadge(true) : ""}</h1>
       <p class="page-sub">${esc(os.label)} · ${fmtNumber(asset.services.length || asset.service_count)} services · ${fmtNumber(asset.findings.length || asset.finding_count)} findings${asset.owner ? ` · owned by ${esc(asset.owner)}` : ""}</p>
     </div>
     <div class="page-actions">

@@ -20,21 +20,22 @@ table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:.91em}th{
 {{ s.totals.advisory_matches }} with advisories &nbsp; / &nbsp; {{ s.totals.past_support }} at or past support end &nbsp; / &nbsp; {{ s.totals.unknown_support }} without support dates</aside>
 <b>OS support</b> · {{ s.os_support.state }} {% if s.os_support.end %} · {{ s.os_support.end }} · {{ s.os_support.source }}{% endif %}
 <p>Verify product edition, vendor backports and extended coverage before scheduling changes. Dates and advisories supplied by management require source review. Missing entries leave exposure unknown.</p>
-{% endif %}{% set b = s.baseline %}
+{% endif %}{% for b in [s.configuration,s.baseline] %}
 {% if b %}
-<h2>Configuration review</h2>
+<h2>{{ 'System, service and package policy' if loop.first else 'Configuration review' }}</h2>
+{% if b.compared_at %}<p>Previous observation · {{ b.compared_at }}. Both observations use the same project profile.</p>{% endif %}
 <b>{{ b.benchmark }} · {{ b.revision }} / {{ b.profile }}</b>
 <p>{{ b.assessed }} of {{ b.expected }} assessed · {{ b.failed }} failed · {{ b.passed }} passed · {{ b.unknown }} unknown (including omitted rules) · {{ b.excluded }} excluded</p>
 <p>Basis · {{ b.basis }}. Review failed comparisons and collect missing evidence. Profile scope is operator supplied.
 {% if b.unmapped %} Unmapped rules · {{ b.unmapped|join(', ') }}.{% endif %}</p>
 <table><thead><tr><th>Rule</th><th>Expected</th><th>Observed</th><th>Result</th><th>Evidence or exception</th></tr></thead><tbody>
-{% for c in b.checks|sort(attribute='result') %}<tr><td>{{ c.rule }} · {{ c.title }}</td><td>{{ c.comparison|default("eq") }} {{ c.expected if c.expected is not none else '—' }}</td><td>{{ c.actual if c.actual is not none else '—' }}</td><td class="{{ c.result }}">{{ c.result }}</td><td>{{ c.evidence or 'Missing' }}{% if c.remediation and c.result == 'fail' %}<br><strong>Suggested action</strong><br>{{ c.remediation }}{% endif %}</td></tr>{% endfor %}
+{% for c in b.checks|sort(attribute='result') %}<tr><td>{{ c.rule }} · {{ c.title }}{% if c.subject %}<br><small>{{ c.subject }}</small>{% endif %}</td><td>{{ c.comparison|default("eq") }} {{ c.expected if c.expected is not none else '—' }}</td><td>{{ c.actual if c.actual is not none else '—' }}</td><td class="{{ c.result }}">{% if c.prior and c.prior != c.result %}{{ c.prior }} → {% endif %}{{ c.result }}</td><td>{{ c.evidence or 'Missing' }}{% if c.remediation and c.result == 'fail' %}<br><strong>Suggested action</strong><br>{{ c.remediation }}{% endif %}</td></tr>{% endfor %}
 </tbody></table>
 {% if b.controls %}<h2>Control evidence</h2>
 <p>Project mappings evaluated against the current policy. A failed check takes precedence over missing evidence. Exclusions do not count toward passes. These observations alone cannot establish compliance.</p>
 <table><thead><tr><th>Framework</th><th>Control</th><th>Evidence status</th><th>Related checks</th></tr></thead><tbody>
 {% for row in b.controls %}<tr><td>{{ row.framework }}</td><td>{{ row.control }}</td><td class="{{ row.result }}">{{ row.result }}</td><td>{{ row.rules|join(', ') }}</td></tr>{% endfor %}
-</tbody></table>{% endif %}{% endif %}
+</tbody></table>{% endif %}{% endif %}{% endfor %}
 {% if s.source not in ['oval','xccdf'] %}<h2>Software register</h2>
 {% if s.previous %}<p>Since {{ s.previous }} · {{ s.totals.added }} added · {{ s.totals.changed }} version changes · {{ s.removed|length }} removed</p>
 {% else %}<p>Change tracking requires two consecutive complete lists for this platform and source.</p>{% endif %}

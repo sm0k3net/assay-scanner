@@ -120,3 +120,46 @@ Each rule can carry suggested remediation and owner-reviewed references under PC
 ## Schedule restrictions
 
 The schedule editor displays estimated UTC starts. The API accepts `weekdays` (distinct integers from Monday 0 to Sunday 6) and optional `expires_at` with an explicit UTC offset. The interval is measured from the previous start. A blocked date defers the candidate to the same UTC time on the next permitted day. Expiration is exclusive and limits new starts, including Run now. No remaining eligible start pauses recurrence. Editing restrictions requires fresh authorization. Existing schedules default to all days with no expiration.
+
+## Host configuration and software policy
+
+Use [the example policy](samples/host-policy.json) to design a project-specific Linux or Windows review. Each of the two illustrative profiles has 14 checks. Example settings, thresholds, names and package versions are synthetic. They do not represent a published CIS Benchmark. Merge the reviewed `host_profiles` into your policy before uploading the full catalog. Select one profile per platform, product and exact release. Product matching ignores case. The other `profiles` array remains available for approved benchmark imports.
+
+Add `settings` to a [management export](samples/management.json). Use evidence references to records in your management system. Keep raw configuration files, passwords, keys and tokens out of the export.
+
+```json
+{
+  "host": "finance.example.test",
+  "platform": "windows",
+  "product": "Windows Server",
+  "release": "2019",
+  "observed_at": "2025-03-01T12:00:00Z",
+  "complete": false,
+  "packages": [{"name": "Example Agent", "version": "8.1"}],
+  "settings": [
+    {"service": "EventLog", "name": "running", "value": true, "evidence": "Service export 48"},
+    {"name": "audit_retention_days", "value": 90, "evidence": "Policy export 12"}
+  ]
+}
+```
+
+| Rule kind | Evaluation |
+| --- | --- |
+| `system` | Match the setting name with no service. |
+| `service` | Match the service name and setting exactly. |
+| `package_present` | Check a package name and optional architecture. Only a complete package list can prove absence. |
+| `package_version` | Compare the exact version string. Specify architecture when multiple builds are present. |
+
+Setting values support strict boolean, integer and string equality. Integer thresholds use `ge` and `le`. Duplicated settings reject the import. Omitted settings, ambiguous builds and type mismatches remain unknown. `complete` applies only to packages. Supplied versions are not ranked across distributions. A version mismatch means a departure from the approved build. Confirm any advisory separately.
+
+The inventory API returns the host policy under `snapshot.configuration`. Assets and printable reviews show the rule subject, expectation, observation, evidence and outcome. **Changed** compares consecutive same-source results for the same platform, product, release and profile. Host settings are evaluated under today's policy for both snapshots. XML comparisons require matching profile digests. Existing SSH package observations can supply package evidence. This feature does not collect remote settings or prove that a management export was authenticated.
+
+## Additional XML formats
+
+The XCCDF endpoint also accepts a standalone XCCDF 1.2 TestResult with an explicit version and benchmark element carrying an id. ARF 1.1 asset-report-collection wrappers can carry one matching report under reports/report/content. The XCCDF and OVAL endpoints each process their own format. If an ARF has both formats, select the appropriate inventory source and upload separately for each. Multiple candidate reports of the requested type are rejected. Original files remain necessary for independent verification.
+
+## Inventory and finding views
+
+Asset rows display up to four recorded endpoints ordered by port and protocol. Open the asset for the full list. A missing OS name can fall back to the latest management observation. Feed and management labels identify the source. Historical scan counts exclude additional feed endpoints.
+
+The Findings overview aggregates the full filtered result set before pagination. Each count narrows the current filters. Click an active count again to remove its filter. Known exploited, past due and unassigned groups can overlap. Past due means a recorded date earlier than today in UTC. Both listing and CSV export support `deadline=overdue` and `deadline=unset`.

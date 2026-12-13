@@ -139,14 +139,110 @@ class Support(Record):
         return self
 
 
+class HostRule(Rule):
+    kind: Literal["package_present", "package_version", "service", "system"]
+    name: Label
+    setting: Label | None = None
+    architecture: Label | None = None
+
+    @model_validator(mode="after")
+    def validate_selector(self):
+        if self.oval_version or (self.kind == "service") != bool(self.setting):
+            raise ValueError("Only service checks require a setting")
+        if self.architecture and not self.kind.startswith("package"):
+            raise ValueError("Architecture is for package checks")
+        if self.kind == "package_present" and type(self.expected) is not bool:
+            raise ValueError("Presence requires a boolean")
+        if self.kind == "package_version" and type(self.expected) is not str:
+            raise ValueError("Use an exact package version string")
+        return self
+
+
+class HostProfile(Profile):
+    rules: list[HostRule] = Field(min_length=1, max_length=2000)
+
+    def key(self):
+        return self.platform, self.product.casefold(), self.release
+
+    def evaluate(self, snapshot):
+        packages = {}
+        for package in snapshot.packages:
+            packages.setdefault((package.name.casefold(), None), []).append(package)
+            packages.setdefault(
+                (package.name.casefold(), package.architecture.casefold()), []
+            ).append(package)
+        facts = {(f.service, f.name): f for f in snapshot.settings}
+        checks = []
+        for r in self.rules:
+            actual = None
+            evidence = None
+            if r.kind.startswith("package"):
+                found = packages.get(
+                    (
+                        r.name.casefold(),
+                        r.architecture.casefold() if r.architecture else None,
+                    ),
+                    [],
+                )
+                if r.kind == "package_present" and (found or snapshot.complete):
+                    actual = bool(found)
+                    evidence = (
+                        "Inventory entry"
+                        if found
+                        else "Absent from complete package export"
+                    )
+                elif r.kind == "package_version" and len(found) == 1:
+                    actual = found[0].version
+                    evidence = f"Package inventory · {found[0].architecture}"
+                elif len(found) > 1:
+                    evidence = "Multiple architectures · specify architecture"
+                elif not found:
+                    evidence = (
+                        "Missing version"
+                        if snapshot.complete
+                        else "Partial package export"
+                    )
+            else:
+                fact = facts.get(
+                    (r.name, r.setting) if r.kind == "service" else (None, r.name)
+                )
+                if fact:
+                    actual, evidence = fact.value, fact.evidence
+            checks.append(
+                Check(rule=r.rule, title=r.title, actual=actual, evidence=evidence)
+            )
+        result = self.assess(
+            Baseline(
+                benchmark=self.benchmark,
+                revision=self.revision,
+                profile=self.profile,
+                expected_rules=len(checks),
+                checks=checks,
+            )
+        )
+        for rule, check in zip(self.rules, result["checks"]):
+            check["subject"] = " · ".join(
+                x
+                for x in [
+                    rule.kind.replace("_", " "),
+                    rule.name,
+                    rule.setting,
+                    rule.architecture,
+                ]
+                if x
+            )
+        return result
+
+
 class Policies(Record):
+    host_profiles: list[HostProfile] = Field(default_factory=list, max_length=50)
     revision: Label
     support: list[Support] = Field(default_factory=list, max_length=20000)
     profiles: list[Profile] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def unique(self):
-        for records in [self.support, self.profiles]:
+        for records in [self.support, self.profiles, self.host_profiles]:
             if len({r.key() for r in records}) != len(records):
                 raise ValueError("Ambiguous policy entries")
         return self
@@ -246,6 +342,13 @@ class Review:
         data["policy_revision"] = self.policy.revision if self.policy else None
         data["policy_digest"] = self.digest
         data["os_support"] = self.lookup("os", snap.product, snap.release)
+        if self.policy and data["source"] in ("management", "ssh"):
+            key = snap.platform, snap.product.casefold(), snap.release
+            profile = next(
+                (p for p in self.policy.host_profiles if p.key() == key), None
+            )
+            if profile:
+                data["configuration"] = profile.evaluate(snap)
         b = snap.baseline
         if b:
             p = self.profiles.get(

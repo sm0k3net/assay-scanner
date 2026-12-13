@@ -90,10 +90,14 @@ def _conditions(project_id: str | None, scan_id: str | None, severity: str | Non
                 kev: str | None = None, eol: str | None = None,
                 owner: str | None = None, patch_status: str | None = None,
                 min_cvss: str | None = None,
-                min_epss: str | None = None, validation: str | None = None, asset_id: str | None = None) -> list[tuple[str, str, list]]:
+                min_epss: str | None = None, validation: str | None = None, asset_id: str | None = None, deadline: str | None = None) -> list[tuple[str, str, list]]:
     conditions: list[tuple[str, str, list]] = []
     if project_id:
         conditions.append(("project", "f.project_id = ?", [project_id]))
+    if deadline == "overdue":
+        conditions.append(("deadline", "date(f.due_date) < date('now')", []))
+    elif deadline == "unset":
+        conditions.append(("deadline", "date(f.due_date) IS NULL", []))
     if asset_id:
         conditions.append(("asset", """EXISTS (SELECT 1 FROM assets a
             WHERE a.id=? AND a.project_id=f.project_id AND
@@ -275,7 +279,7 @@ def _select(conditions: list[tuple[str, str, list]], sort: str | None, order: st
 
 
 @router.get("/findings")
-def list_findings(project_id: str | None = None, scan_id: str | None = None, asset_id: str | None = None,
+def list_findings(project_id: str | None = None, scan_id: str | None = None, asset_id: str | None = None, deadline: str | None = None,
                   severity: str | None = None, status: str | None = None,
                   tool: str | None = None, confidence: str | None = None,
                   q: str | None = None, date_from: str | None = None,
@@ -288,13 +292,21 @@ def list_findings(project_id: str | None = None, scan_id: str | None = None, ass
     offset = max(0, int(offset or 0))
     conditions = _conditions(project_id, scan_id, severity, status, tool, confidence,
                              q, date_from, date_to, kev, eol, owner, patch_status,
-                             min_cvss, min_epss, validation, asset_id)
+                             min_cvss, min_epss, validation, asset_id, deadline)
     clause, params = db.build_where(conditions)
-    total_row = db.query_one(f"SELECT COUNT(*) AS c FROM findings f {clause}", params)
-    total = int(total_row["c"]) if total_row else 0
+    summary = db.query_one(f"""SELECT count(*) AS total,
+        count(CASE WHEN f.severity='critical' THEN 1 END) AS critical,
+        count(CASE WHEN f.severity='high' THEN 1 END) AS high,
+        count(CASE WHEN f.kev=1 THEN 1 END) AS exploited,
+        count(CASE WHEN coalesce(f.owner,'')='' THEN 1 END) AS unassigned,
+        count(CASE WHEN date(f.due_date)<date('now') THEN 1 END) AS overdue,
+        count(DISTINCT lower(nullif(f.host,''))) AS hosts,
+        min(nullif(f.created_at,'')) AS oldest
+        FROM findings f {clause}""", params)
+    total = summary["total"]
     items = _select(conditions, sort, order, limit, offset)
     return {"items": items, "total": total, "limit": limit, "offset": offset,
-            "facets": _facets(conditions)}
+            "summary": summary, "facets": _facets(conditions)}
 
 
 def _csv_row(item: dict) -> list:
@@ -319,7 +331,7 @@ def _csv_row(item: dict) -> list:
 
 
 @router.get("/findings/export")
-def export_findings(project_id: str | None = None, scan_id: str | None = None, asset_id: str | None = None,
+def export_findings(project_id: str | None = None, scan_id: str | None = None, asset_id: str | None = None, deadline: str | None = None,
                     severity: str | None = None, status: str | None = None,
                     tool: str | None = None, confidence: str | None = None,
                     q: str | None = None, date_from: str | None = None,
@@ -330,7 +342,7 @@ def export_findings(project_id: str | None = None, scan_id: str | None = None, a
                     order: str | None = "desc"):
     conditions = _conditions(project_id, scan_id, severity, status, tool, confidence,
                              q, date_from, date_to, kev, eol, owner, patch_status,
-                             min_cvss, min_epss, validation, asset_id)
+                             min_cvss, min_epss, validation, asset_id, deadline)
     items = _select(conditions, sort, order)
     buffer = io.StringIO()
     writer = csv.writer(buffer, quoting=csv.QUOTE_ALL, lineterminator="\r\n")
