@@ -111,6 +111,10 @@ class ToolContext:
                 redact_next = False
             elif text in {"-H", "--header", "--headers"}:
                 redact_next = True
+            elif "replacement=" in text:
+                # ZAP receives session material as -config replacer...replacement=VALUE
+                prefix = text.split("replacement=", 1)[0]
+                text = f"{prefix}replacement=***"
             displayed.append(text)
         self.command_log.append(" ".join(displayed))
         return self.executor.run(self.binary, list(argv), timeout or self.timeout(),
@@ -250,6 +254,52 @@ class BaseTool:
             "version": executor.version(self.binary) if ok else "",
             "default_options": self.default_options,
         }
+
+
+def pick_credential(ctx: "ToolContext", protocol: str,
+                    host: str = "") -> dict | None:
+    """Return the bound credential valid for ``protocol`` (ssh/winrm/aws/http).
+
+    Scans may bind several credentials; an adapter must never use one of the wrong
+    transport (a Windows credential driving SSH, or SSH keys sent to AWS).
+    """
+    from ..credentials import select_credential
+
+    host = host or (ctx.targets[0].host if ctx.targets else "")
+    credentials = ctx.options.get("_credentials")
+    if isinstance(credentials, list) and credentials:
+        return select_credential(credentials, protocol, host)
+    single = ctx.options.get("_credential")
+    if isinstance(single, dict):
+        return select_credential([single], protocol, host)
+    return None
+
+
+def session_headers(credential: Any) -> list[tuple[str, str]]:
+    """Convert an HTTP project credential into request headers.
+
+    ``auth_type='http'`` reuses the credential fields: ``username`` names the
+    header (or the keywords ``basic``/``bearer``/``cookie``) and ``secret`` holds
+    the value. Adapters must never log the returned values.
+    """
+    import base64
+
+    if not isinstance(credential, dict) or str(credential.get("auth_type")) != "http":
+        return []
+    name = str(credential.get("username") or "").strip()
+    value = str(credential.get("secret") or "")
+    if not name or not value:
+        return []
+    mode = name.lower()
+    if mode == "basic":
+        pair = value if ":" in value else f":{value}"
+        token = base64.b64encode(pair.encode("utf-8")).decode("ascii")
+        return [("Authorization", f"Basic {token}")]
+    if mode in {"bearer", "token"}:
+        return [("Authorization", f"Bearer {value}")]
+    if mode in {"cookie", "cookies", "session"}:
+        return [("Cookie", value)]
+    return [(name, value)]
 
 
 def quote(value: str) -> str:

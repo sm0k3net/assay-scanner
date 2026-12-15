@@ -242,6 +242,11 @@ def select_packages_for_osv(packages: list[dict[str, str]],
 
 def _resolve_credential(ctx: ToolContext) -> dict | None:
     """Credential from the pipeline injection, the credentials module or options."""
+    from .base import pick_credential
+
+    picked = pick_credential(ctx, "ssh")
+    if picked:
+        return dict(picked)
     injected = ctx.options.get("_credential")
     if isinstance(injected, dict) and injected.get("username") and injected.get("secret"):
         return dict(injected)

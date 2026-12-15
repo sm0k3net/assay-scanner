@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from ..executor import ExecResult
 from .base import (BaseTool, ToolContext, ToolOutcome, make_finding, normalize_severity,
-                   quote, web_urls)
+                   quote, session_headers, web_urls)
 from .registry import register
 
 MAX_FINDINGS = 250
@@ -34,6 +34,22 @@ def _clean_text(value: Any) -> str:
     text = html.unescape(str(value or ""))
     text = _TAG_RE.sub(" ", text)
     return " ".join(text.split())
+
+
+def _auth_config_args(credential) -> list[str]:
+    """ZAP replacer rules that attach session headers to every request.
+
+    Values travel as separate argv elements (never a shell string) and are
+    redacted from the command log by ToolContext.run.
+    """
+    args: list[str] = []
+    for index, (name, value) in enumerate(session_headers(credential)):
+        args += ["-config", f"replacer.full_list({index}).description=assay-session",
+                 "-config", f"replacer.full_list({index}).enabled=true",
+                 "-config", f"replacer.full_list({index}).matchtype=REQ_HEADER",
+                 "-config", f"replacer.full_list({index}).matchstr={name}",
+                 "-config", f"replacer.full_list({index}).replacement={value}"]
+    return args
 
 
 def _exec_quick(ctx: ToolContext, args: Sequence[str], timeout: int) -> ExecResult:
@@ -304,6 +320,7 @@ class ZapTool(BaseTool):
                     result = _exec_quick(ctx, [
                         "-cmd", "-quickurl", mapped_url, "-quickout", out_path,
                         "-quickprogress", "-silent",
+                        *_auth_config_args(ctx.options.get("_credential")),
                     ], per_timeout)
             except Exception as exc:
                 ctx.log(f"zap: {original_url} failed to launch: {exc}")

@@ -11,6 +11,9 @@ from . import config
 
 SESSION_SECONDS = 8 * 3600
 COOKIE = "assay_session"
+# Hard ceiling for any request body. Applied to every method that can carry one
+# so a large JSON payload is refused before the framework buffers it.
+MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
 class Access:
@@ -36,7 +39,7 @@ class Access:
                                    origin != f"{scope['scheme']}://{host}"):
             return await reject(403, "Cross-origin requests are disabled")
         path = scope["path"]
-        if not path.startswith("/api") or path == "/api/health":
+        if path != "/mcp" and (not path.startswith("/api") or path == "/api/health"):
             return await self.app(scope, receive, send)
 
         supplied = headers.get("x-api-key", "")
@@ -53,22 +56,27 @@ class Access:
         if request.method not in ("GET", "HEAD", "OPTIONS") and not explicit and not origin:
             return await reject(403, "Session writes require a same-origin request")
 
-        if request.method in ("POST", "PUT") and (
-            "/monitoring/" in path or "/inventory" in path
-        ):
-            # Bound the stream before the framework buffers JSON or XML.
+        if request.method in ("POST", "PUT", "PATCH"):
+            # Bound every body, not only inventory/XML: a large JSON payload must
+            # be refused before the framework buffers and validates it.
+            declared = headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+                return await reject(413, "Request body exceeds 8 MiB")
             body = bytearray()
             async for chunk in request.stream():
-                if len(body) + len(chunk) > 8 * 1024 * 1024:
-                    return await reject(413, "Inventory payload exceeds 8 MiB")
+                if len(body) + len(chunk) > MAX_BODY_BYTES:
+                    return await reject(413, "Request body exceeds 8 MiB")
                 body.extend(chunk)
             upstream = receive
+            payload = bytes(body)
+
             async def buffered():
-                nonlocal body
-                if body is None:
+                nonlocal payload
+                if payload is None:
                     return await upstream()
-                data, body = bytes(body), None
+                data, payload = payload, None
                 return {"type": "http.request", "body": data, "more_body": False}
+
             receive = buffered
 
         if login:

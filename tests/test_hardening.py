@@ -57,10 +57,17 @@ def test_expanded_range_validates_every_address():
     assert "link-local" in (parsed.error or "") or "blocked" in (parsed.error or "")
 
 
-def test_unknown_options_are_not_persisted_and_false_is_not_truthy():
-    options = sanitize_options({"allow_credential_attacks": "false", "password": "secret"})
+def test_unknown_options_are_rejected_and_false_is_not_truthy():
+    # Unknown keys are a client error now (they used to be dropped silently,
+    # which made UI controls inert and hid the nuclei tags defect).
+    options = sanitize_options({"allow_credential_attacks": "false"})
     assert options["allow_credential_attacks"] is False
-    assert "password" not in options
+    try:
+        sanitize_options({"password": "secret"})
+    except ValueError as exc:
+        assert "unknown scan option" in str(exc)
+    else:
+        raise AssertionError("unknown option was accepted")
 
 
 def test_explicit_docker_mode_never_falls_back_to_host():

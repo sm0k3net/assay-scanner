@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from ... import config
 from ..executor import ExecResult
 from .base import (BaseTool, ToolContext, ToolOutcome, make_finding, normalize_severity,
-                   quote, web_urls)
+                   quote, session_headers, web_urls)
 from .registry import register
 
 MAX_FINDINGS = 250
@@ -248,7 +248,10 @@ class NucleiTool(BaseTool):
                 "-rate-limit", str(rate), "-l", targets_path]
         if severity:
             argv += ["-severity", severity]
-        tags = str(ctx.tool_opt("tags", "") or "").strip()
+        # `nuclei_tags` is normalized to a list by scanning.sanitize_options, so
+        # str() would send a Python list repr ("['cve', 'xss']") and nuclei would
+        # match no templates. Flatten either representation to a tag list.
+        tags = ",".join(_normalize_list(ctx.tool_opt("tags", "") or ""))
         if tags:
             argv += ["-tags", tags]
         elif ctx.profile == "quick":
@@ -272,6 +275,9 @@ class NucleiTool(BaseTool):
         # Session material is operator-supplied and only used for this scan.
         # Keep values out of command logs and accept only the headers needed by
         # authenticated web/API assessment.
+        # Session material from a project HTTP credential (never logged).
+        for name, value in session_headers(ctx.options.get("_credential")):
+            argv += ["-H", f"{name}: {value}"]
         for raw_header in ctx.tool_opt("extra_headers", []) or []:
             text = str(raw_header or "")
             if ":" not in text:

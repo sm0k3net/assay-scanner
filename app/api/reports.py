@@ -99,7 +99,7 @@ def generate(scan_id: str, payload: ReportRequest):
     except RuntimeError as exc:
         raise HTTPException(500, str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(500, f"report generation failed: {exc}") from exc
+        raise HTTPException(500, "report generation failed; see the scan log") from exc
     db.audit("report.generated", f"{payload.format} for {scan_id}", scan_id=scan_id)
     return serialize_report(record) if "url" not in record else record
 

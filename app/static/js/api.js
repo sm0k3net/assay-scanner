@@ -162,6 +162,8 @@ export const api = {
   credentials: (projectId, opts) => request(`/projects/${enc(projectId)}/credentials`, opts),
   createCredential: (projectId, payload) =>
     request(`/projects/${enc(projectId)}/credentials`, { method: "POST", body: payload }),
+  updateCredential: (id, payload) =>
+    request(`/credentials/${enc(id)}`, { method: "PATCH", body: payload }),
   deleteCredential: (id) => request(`/credentials/${enc(id)}`, { method: "DELETE" }),
 
   schedules: (params = {}, opts) => request(`/schedules${query(params)}`, opts),

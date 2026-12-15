@@ -193,14 +193,40 @@ def default_options() -> dict:
         "hydra_users": _wordlist_lines("usernames.txt", ["admin", "root", "user"]),
         "hydra_passwords": _wordlist_lines("passwords.txt", ["admin", "password", "123456", "letmein"]),
         "user_agent": "Assay/1.0 (authorized security assessment)",
+        # Bound to project credentials at scan creation (see create_scan); empty
+        # means no credentialed step. Declared here so they are known options.
+        "credential_id": "",
+        "credential_ids": [],
     }
+
+
+# Options that must never be operator-controlled: free-form arguments, wordlist and
+# template paths, operator headers and script paths. Matched exactly *and* as a
+# suffix, so tool-prefixed variants (nmap_vuln_scripts, zap_script) are covered
+# too -- deriving the allow-list from adapters must not reopen them.
+_FORBIDDEN_OPTIONS = frozenset({
+    "args", "wordlist", "scripts", "script", "script_path",
+    "nmap_script", "nmap_scripts", "nuclei_templates",
+    "extra_headers", "ffuf_extra_headers", "nuclei_extra_headers",
+})
+
+
+# Operator-selectable file paths that are read as data, never executed locally.
+# They are still contained to ASSAY_PEASS_DIR by the adapters.
+_PATH_OPTIONS = frozenset({"linpeas_script", "winpeas_script"})
 
 
 def forbidden_option(key: str) -> bool:
-    return key.endswith("_args") or key in {
-        "args", "wordlist", "ffuf_wordlist", "scripts", "nmap_script", "nmap_scripts",
-        "nuclei_templates", "extra_headers", "ffuf_extra_headers", "nuclei_extra_headers",
-    }
+    text = str(key or "").lower().strip()
+    if not text:
+        return False
+    if text in _PATH_OPTIONS:
+        return False
+    if text.endswith("_args") or text == "args":
+        return True
+    if text in _FORBIDDEN_OPTIONS:
+        return True
+    return any(text.endswith(f"_{name}") for name in _FORBIDDEN_OPTIONS)
 
 
 def public_options(options: dict) -> dict:
@@ -209,56 +235,156 @@ def public_options(options: dict) -> dict:
             and key not in {"hydra_users", "hydra_passwords"}}
 
 
+OPTION_ALIASES: dict[str, str] = {
+    # Legacy / UI spellings mapped onto the canonical adapter option key.
+    "threads": "ffuf_threads",
+    "extensions": "ffuf_extensions",
+    "autocalibrate": "ffuf_autocalibrate",
+    "recursion": "ffuf_recursion",
+    "rate": "rate_limit",
+    "tags": "nuclei_tags",
+    "exclude_tags": "nuclei_exclude_tags",
+    "severity": "nuclei_severity",
+    "level": "sqlmap_level",
+    "risk": "sqlmap_risk",
+    "forms": "sqlmap_forms",
+    "min_rate": "nmap_min_rate",
+    "max_retries": "nmap_max_retries",
+    "version_intensity": "nmap_version_intensity",
+    "host_timeout": "nmap_host_timeout",
+    "discovery": "nmap_discovery",
+    "discovery_probes": "nmap_discovery_probes",
+    "discovery_timeout": "nmap_discovery_timeout",
+    "discovery_fallback": "nmap_discovery_fallback",
+    "pn": "nmap_pn",
+    "timing": "nmap_timing",
+}
+
+# Explicit bounds for options where a generic ceiling would be wrong.
+_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "rate_limit": (1, 500), "nuclei_rate_limit": (1, 500),
+    "ffuf_threads": (1, 500), "ffuf_rate": (1, 500),
+    "max_hosts": (1, config.MAX_HOSTS),
+    "sqlmap_level": (1, 5), "sqlmap_risk": (1, 3),
+    "nmap_version_intensity": (0, 9), "nmap_max_retries": (0, 5),
+    "nmap_min_rate": (0, 10000), "nmap_discovery_timeout": (1, 600),
+    "ffuf_recursion_depth": (1, 5), "searchsploit_timeout": (1, 3600),
+}
+
+
+def known_options() -> dict:
+    """Every option the core or a registered adapter understands, with defaults.
+
+    Derived from the adapter registry instead of a hand-maintained whitelist so
+    the API surface cannot drift from the tool layer: a new adapter option
+    becomes settable automatically, and an unknown option is rejected loudly
+    instead of being dropped silently (see DEEP-DIVE D1/D2).
+    """
+    allowed: dict = dict(default_options())
+    try:
+        from .tools.registry import all_tools
+
+        for tool in all_tools():
+            for key, value in (tool.default_options or {}).items():
+                # Never surface a blocked key just because an adapter declares it,
+                # including when only the tool-prefixed name collides
+                # (templates -> nuclei_templates).
+                name = f"{tool.name}_{key}"
+                if forbidden_option(name):
+                    continue
+                if forbidden_option(key) and name not in _PATH_OPTIONS:
+                    continue
+                allowed.setdefault(name, value)
+    except Exception:  # pragma: no cover - a broken adapter must not block scans
+        pass
+    return allowed
+
+
+def _coerce_bool(key: str, value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value in {0, 1}:
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"true", "1", "yes", "on"}:
+            return True
+        if text in {"false", "0", "no", "off"}:
+            return False
+    raise ValueError(f"option {key} expects a boolean")
+
+
+def _coerce_option(key: str, value: Any, default: Any) -> Any:
+    """Coerce one option value to the type implied by its default."""
+    if key in {"ports", "nmap_ports", "udp_ports"}:
+        if isinstance(value, (dict, list, tuple)):
+            raise ValueError(f"option {key} expects a port list such as '22,80,8000-8100'")
+        text = str(value).strip()
+        return text[:500] if text else str(default)
+    if key == "scan_transport":
+        transport = str(value).strip().lower()
+        if transport not in {"tcp", "udp", "both"}:
+            raise ValueError("scan_transport must be tcp, udp or both")
+        return transport
+    if isinstance(default, bool):
+        return _coerce_bool(key, value)
+    if isinstance(default, (int, float)) and not isinstance(default, bool):
+        if key.endswith("_port"):
+            low, high = 1, 65535
+        else:
+            low, high = _INT_BOUNDS.get(
+                key, (0, 86400 if key.endswith(("tool_timeout", "scan_timeout")) else 3600))
+        try:
+            number = int(str(value).strip()) if not isinstance(value, bool) else int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"option {key} expects an integer") from None
+        if not low <= number <= high:
+            raise ValueError(f"option {key} must be between {low} and {high}")
+        return number
+    if isinstance(default, list):
+        if isinstance(value, (list, tuple)):
+            return [str(item)[:200] for item in value][:100]
+        if isinstance(value, str):
+            return [part.strip()[:200] for part in value.splitlines() if part.strip()][:100]
+        raise ValueError(f"option {key} expects a list")
+    if isinstance(value, (dict, list, tuple)):
+        raise ValueError(f"option {key} expects a string")
+    return str(value).strip()[:500]
+
+
 def sanitize_options(raw: dict | None) -> dict:
+    """Validate operator options against the adapter-derived contract.
+
+    Unknown keys are a client error, not something to swallow: silently dropping
+    them made whole UI sections inert and hid the nuclei tags defect. Every key
+    is mapped through OPTION_ALIASES, coerced to its declared type and bounded.
+    """
+    import difflib
+
     opts = default_options()
     incoming = raw or {}
     for key in incoming:
         if forbidden_option(key):
             raise ValueError(f"unsupported scan option: {key}")
-    if "ports" in incoming and "nmap_ports" not in incoming:
-        incoming = {**incoming, "nmap_ports": incoming["ports"]}
+
+    allowed = known_options()
+    canonical: dict = {}
     for key, value in incoming.items():
-        if key in {"ports", "nmap_ports"}:
-            text = str(value).strip()
-            opts[key] = text[:500] if text else config.DEFAULT_PORTS
-        elif key in {"rate_limit", "nuclei_rate_limit", "ffuf_threads"}:
-            opts[key] = _coerce_int(value, opts.get(key, 100), 1, 500)
-        elif key == "max_hosts":
-            opts[key] = _coerce_int(value, config.MAX_HOSTS, 1, config.MAX_HOSTS)
-        elif key in {"tool_timeout", "scan_timeout", "request_timeout", "zap_timeout",
-                     "sqlmap_level", "sqlmap_risk", "ffuf_timeout", "nmap_host_timeout"}:
-            ceiling = 86400 if key in {"tool_timeout", "scan_timeout"} else 3600
-            opts[key] = _coerce_int(value, opts.get(key, 60), 1, ceiling)
-        elif key in {"sqlmap_forms", "allow_credential_attacks", "hydra_acknowledge"}:
-            if isinstance(value, bool):
-                opts[key] = value
-            elif isinstance(value, (int, float)) and value in {0, 1}:
-                opts[key] = bool(value)
-            elif isinstance(value, str) and value.strip().lower() in {"true", "1", "yes", "on"}:
-                opts[key] = True
-            elif isinstance(value, str) and value.strip().lower() in {"false", "0", "no", "off"}:
-                opts[key] = False
-            else:
-                raise ValueError(f"invalid boolean option: {key}")
-        elif key in {"hydra_users", "hydra_passwords", "nuclei_tags"}:
-            if isinstance(value, list):
-                opts[key] = [str(v)[:200] for v in value][:100]
-            elif isinstance(value, str):
-                opts[key] = [v.strip() for v in value.splitlines() if v.strip()][:100]
-        elif key in {"nuclei_severity", "nmap_timing", "user_agent", "zap_mode", "credential_id",
-                     "udp_ports", "port_profile"}:
-            opts[key] = str(value)[:500]
-        elif key == "scan_transport":
-            transport = str(value).strip().lower()
-            if transport in {"tcp", "udp", "both"}:
-                opts[key] = transport
-        else:
-            # Unknown options must not be persisted. In particular, this
-            # prevents password/token/private-key values entering scans.options.
-            continue
-    if "nmap_ports" in incoming and "ports" not in incoming:
+        target = OPTION_ALIASES.get(key, key)
+        if target not in allowed:
+            suggestion = difflib.get_close_matches(str(key), sorted(allowed), n=1, cutoff=0.6)
+            hint = f"; did you mean '{suggestion[0]}'?" if suggestion else ""
+            raise ValueError(f"unknown scan option: {key}{hint}")
+        canonical[target] = value
+
+    if "ports" in canonical and "nmap_ports" not in canonical:
+        canonical["nmap_ports"] = canonical["ports"]
+    for key, value in canonical.items():
+        opts[key] = _coerce_option(key, value, allowed[key])
+
+    if "nmap_ports" in canonical and "ports" not in canonical:
         opts["ports"] = opts["nmap_ports"]
-    elif "ports" in incoming and "nmap_ports" not in incoming:
+    elif "ports" in canonical and "nmap_ports" not in canonical:
         opts["nmap_ports"] = opts["ports"]
     opts["ports"] = opts.get("ports") or opts.get("nmap_ports") or config.DEFAULT_PORTS
     opts["nmap_ports"] = opts.get("nmap_ports") or opts["ports"]
@@ -317,15 +443,24 @@ def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> d
         raise ValueError("Scheduled targets changed; renew authorization")
 
     known = set(tool_names())
+    scan_type = payload.scan_type if payload.scan_type in config.SCAN_TYPES else "vulnerability"
+    type_tools = set(config.SCAN_TYPES[scan_type]["tools"])
     requested = [t for t in (payload.tools or []) if t]
     if requested:
         unknown = [t for t in requested if t not in known]
         if unknown:
             raise ValueError(f"unknown tools: {', '.join(unknown)}")
+        outside = [t for t in requested if t not in type_tools]
+        if outside:
+            raise ValueError(
+                f"tools outside the '{scan_type}' scan type: {', '.join(outside)}")
         tools = list(dict.fromkeys(requested))
+    elif scan_type != "vulnerability":
+        # Audit types have a fixed default tool set; no profile fallback applies.
+        tools = [t for t in config.SCAN_TYPES[scan_type]["tools"] if t in known]
     else:
-        tools = list(config.PROFILES.get(payload.profile, {}).get("tools", []))
-        tools = [t for t in tools if t in known]
+        tools = [t for t in config.PROFILES.get(payload.profile, {}).get("tools", [])
+                 if t in known and t in type_tools]
     if not tools:
         raise ValueError("select at least one tool")
 
@@ -340,17 +475,26 @@ def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> d
             options["port_profile"] = "top1000"
         if "scan_transport" not in supplied_options:
             options["scan_transport"] = "both"
-    credential_id = str(options.get("credential_id") or "").strip()
-    if credential_id:
+    # One or more project credentials. Audit scans routinely need different
+    # credential types (SSH for Linux, WinRM for Windows, AWS keys for cloud), so
+    # the scan binds a set and each adapter picks the one matching its protocol.
+    requested_credentials = [str(item).strip() for item in (payload.credential_ids or [])
+                             if str(item).strip()]
+    if options.get("credential_id"):
+        requested_credentials.insert(0, str(options["credential_id"]).strip())
+    credential_ids = list(dict.fromkeys(item for item in requested_credentials if item))
+    if credential_ids:
         from .credentials import CredentialError, validate_credential
 
-        try:
-            validate_credential(payload.project_id, credential_id)
-        except CredentialError as exc:
-            raise ValueError(f"credential: {exc}") from exc
-        options["credential_id"] = credential_id
+        for credential_id in credential_ids:
+            try:
+                validate_credential(payload.project_id, credential_id)
+            except CredentialError as exc:
+                raise ValueError(f"credential: {exc}") from exc
+        options["credential_ids"] = credential_ids
+        options["credential_id"] = credential_ids[0]
     profile_tools = config.PROFILES.get(payload.profile, {}).get("tools", [])
-    if profile_tools and set(tools) - set(profile_tools):
+    if scan_type == "vulnerability" and profile_tools and set(tools) - set(profile_tools):
         raise ValueError("selected tools are outside the named profile")
 
     scan_id = db.uid("scn_")
@@ -359,12 +503,22 @@ def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> d
         f"{config.PROFILES.get(payload.profile, {}).get('label', 'Custom')} scan — "
         f"{project['name']}"
     )
+    # Every scan gets a real, dated authorization record over the exact asset set
+    # it is about to touch (prompt 01 section 4). The note stays for humans.
+    from . import evidence as evidence_module
+
+    authorization = evidence_module.create_authorization(
+        payload.project_id,
+        purpose=(payload.authorization.note or f"scan: {name}")[:500],
+        approver="operator", hosts=[by_id[tid]["value"] for tid in selected_ids])
     db.insert("scans", {
         "id": scan_id, "project_id": payload.project_id, "name": name[:160],
-        "profile": payload.profile, "status": "queued", "progress": 0,
+        "profile": payload.profile, "scan_type": scan_type,
+        "status": "queued", "progress": 0,
         "enabled_tools": db.dumps(tools), "options": db.dumps(options),
         "stats": db.dumps({}), "error": None,
         "authorization_note": (payload.authorization.note or "").strip()[:1000],
+        "authorization_id": authorization["id"],
         "created_at": created, "started_at": None, "finished_at": None,
     })
     db.executemany("INSERT INTO scan_targets "
@@ -528,7 +682,8 @@ def serialize_scan(row: dict, severity: dict | None = None,
     return {
         "id": row["id"], "project_id": row["project_id"],
         "project_name": row.get("project_name") or "",
-        "name": row["name"], "profile": row["profile"], "status": row["status"],
+        "name": row["name"], "profile": row["profile"],
+        "scan_type": row.get("scan_type") or "vulnerability", "status": row["status"],
         "progress": row.get("progress") or 0,
         "created_at": row["created_at"], "started_at": row.get("started_at"),
         "finished_at": row.get("finished_at"),
@@ -537,6 +692,7 @@ def serialize_scan(row: dict, severity: dict | None = None,
         "stats": db.loads(row.get("stats"), {}),
         "error": row.get("error") or "",
         "authorization_note": row.get("authorization_note") or "",
+        "authorization_id": row.get("authorization_id") or "",
         "target_count": int(row.get("target_count") or 0),
         "finding_count": int(row.get("finding_count") or 0),
         "severity": sev,

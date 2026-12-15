@@ -7,6 +7,7 @@ small login lists.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from typing import Any, Sequence
@@ -75,6 +76,27 @@ def _exec(ctx: ToolContext, argv: Sequence[str], timeout: int,
           on_line=None) -> ExecResult:
     """Run hydra; the caller logs a redacted command instead of this argv."""
     return ctx.run(list(argv), timeout=timeout, on_line=on_line)
+
+
+def secret_marker(secret: str) -> str:
+    """Non-reversible, stable identity for a recovered secret.
+
+    Findings and reports are exported and shared, and credentials must never be
+    persisted there (CONTRACT: secrets are write-only). A truncated digest keeps
+    de-duplication and fingerprint stability without storing the value.
+    """
+    digest = hashlib.sha256(str(secret or "").encode("utf-8", "replace")).hexdigest()
+    return f"sha256:{digest[:12]}"
+
+
+def _credential_evidence(host, port, service, user, password, match) -> str:
+    """Evidence text for a recovered credential, with the secret withheld."""
+    marker = secret_marker(password)
+    return (f"Target: {host}:{port} ({service})\n"
+            f"Login: {user}\n"
+            f"Password: {marker} (value withheld from evidence)\n"
+            f"Raw: [{match['port']}][{match['service']}] host: {host} "
+            f"login: {user} password: {marker}")
 
 
 @register
@@ -174,10 +196,10 @@ class HydraTool(BaseTool):
                         continue
                     seen.add(key)
                     password = password[:MAX_PASSWORD_CHARS]
-                    evidence = (f"Target: {host}:{port} ({service})\n"
-                                f"Login: {user}\nPassword: {password}\n"
-                                f"Raw: [{match['port']}][{match['service']}] host: {host} "
-                                f"login: {user} password: {password}")
+                    # A recovered password is evidence of compromise, not a
+                    # credential to store: findings and reports leave the
+                    # instance, so persist a non-reversible marker instead.
+                    evidence = _credential_evidence(host, port, service, user, password, match)
                     findings.append(make_finding(
                         name=f"Valid {service} credentials for '{user}' on {host}:{port}",
                         severity="critical",
@@ -200,7 +222,7 @@ class HydraTool(BaseTool):
                         refs=["https://cwe.mitre.org/data/definitions/521.html",
                               "https://owasp.org/Top10/A07_2021-Identification_and_"
                               "Authentication_Failures/"],
-                        fingerprint=f"hydra:{host}:{port}:{user}:{password}",
+                        fingerprint=f"hydra:{host}:{port}:{user}:{secret_marker(password)}",
                     ))
 
             duration = round(time.monotonic() - started, 2)

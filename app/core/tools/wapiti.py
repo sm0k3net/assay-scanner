@@ -19,6 +19,15 @@ from .registry import register
 
 MAX_URLS = 3
 MAX_FINDINGS = 120
+def _int(value, default: int, low: int, high: int) -> int:
+    """Bounds-safe integer coercion; adapter options arrive as strings."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
 _SEVERITY = {0: "info", 1: "low", 2: "medium", 3: "high", 4: "critical"}
 
 
@@ -77,7 +86,7 @@ def _parse_report(payload: dict, original_url: str, mapped_url: str) -> list[dic
                 host, port = "", None
             findings.append(make_finding(
                 name=f"Wapiti: {category}"[:300],
-                severity=_SEVERITY.get(int(entry.get("level") or 1), "medium"),
+                severity=_SEVERITY.get(_int(entry.get("level"), 1, 0, 4), "medium"),
                 target=target,
                 host=host,
                 port=port,
@@ -129,12 +138,12 @@ class WapitiTool(BaseTool):
             out = f"wapiti-{index}.json"
             out_path = ctx.remote_path(out)
             args = ["-u", mapped, "-f", "json", "-o", out_path,
-                    "-d", str(max(1, min(5, int(ctx.tool_opt("depth", 2) or 2)))),
+                    "-d", str(_int(ctx.tool_opt("depth", 2), 2, 1, 5)),
                     "-t", "10", "--flush-session"]
             modules = str(ctx.tool_opt("modules", "") or "").strip()
             if modules:
                 args += ["-m", modules]
-            remaining = max(20, min(int(ctx.tool_opt("timeout", 300) or 300),
+            remaining = max(20, min(_int(ctx.tool_opt("timeout", 300), 300, 20, 86400),
                                     int(budget - (time.monotonic() - started))))
             result = _exec(ctx, args, remaining)
             if self._is_missing(result):

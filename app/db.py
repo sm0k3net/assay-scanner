@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS scans (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT, profile TEXT, status TEXT DEFAULT 'queued',
     progress INTEGER DEFAULT 0, enabled_tools TEXT DEFAULT '[]', options TEXT DEFAULT '{}',
     stats TEXT DEFAULT '{}', error TEXT, authorization_note TEXT DEFAULT '',
+    authorization_id TEXT DEFAULT '', scan_type TEXT DEFAULT 'vulnerability',
     created_at TEXT, started_at TEXT, finished_at TEXT
 );
 CREATE TABLE IF NOT EXISTS scan_targets (
@@ -129,6 +130,97 @@ CREATE TABLE IF NOT EXISTS schedules (
     created_at TEXT, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS intel_cache (key TEXT PRIMARY KEY, fetched_at TEXT, payload TEXT);
+
+-- ---------------------------------------------------------------------------
+-- Assessment assurance (engineering prompt 01). Additive: the legacy
+-- findings/inventory tables keep working; these records carry the defensible
+-- provenance the review workflow needs.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS authorizations (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
+    purpose TEXT DEFAULT '', approver TEXT DEFAULT '',
+    asset_digest TEXT NOT NULL, asset_count INTEGER DEFAULT 0,
+    effective_from TEXT, effective_to TEXT, revoked_at TEXT,
+    limitations TEXT DEFAULT '', created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS assessments (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, authorization_id TEXT,
+    provider TEXT NOT NULL, external_ref TEXT NOT NULL,
+    declared_scope TEXT DEFAULT '[]', outcome TEXT DEFAULT 'received',
+    authentication TEXT DEFAULT 'unverified', privilege TEXT DEFAULT 'unknown',
+    coverage TEXT DEFAULT '{}', observed_at TEXT, received_at TEXT,
+    cancellation_ack INTEGER DEFAULT 0,
+    UNIQUE(project_id, provider, external_ref)
+);
+CREATE TABLE IF NOT EXISTS artifacts (
+    id TEXT PRIMARY KEY, assessment_id TEXT NOT NULL,
+    content_type TEXT DEFAULT '', sha256 TEXT NOT NULL, size INTEGER DEFAULT 0,
+    source TEXT DEFAULT '', schema_version TEXT DEFAULT '',
+    verification TEXT DEFAULT 'unverified', retention_class TEXT DEFAULT 'standard',
+    redacted INTEGER DEFAULT 0, received_at TEXT,
+    UNIQUE(assessment_id, sha256)
+);
+CREATE TABLE IF NOT EXISTS observations (
+    id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, asset_id TEXT DEFAULT '',
+    component TEXT DEFAULT '', domain TEXT DEFAULT '', fact TEXT DEFAULT '{}',
+    units TEXT DEFAULT '', evidence_ref TEXT DEFAULT '', limitations TEXT DEFAULT '[]',
+    observed_at TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS evaluations (
+    id TEXT PRIMARY KEY, observation_id TEXT NOT NULL,
+    policy_digest TEXT DEFAULT '', policy_revision TEXT DEFAULT '',
+    engine_version TEXT DEFAULT '', result TEXT NOT NULL,
+    rationale TEXT DEFAULT '', reviewer TEXT DEFAULT 'system', decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS issues (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, key_version INTEGER DEFAULT 1,
+    canonical_key TEXT NOT NULL, title TEXT DEFAULT '', severity TEXT DEFAULT 'info',
+    status TEXT DEFAULT 'open', owner TEXT DEFAULT '', due_date TEXT DEFAULT '',
+    created_at TEXT, updated_at TEXT,
+    UNIQUE(project_id, canonical_key)
+);
+CREATE TABLE IF NOT EXISTS issue_aliases (
+    issue_id TEXT NOT NULL, alias TEXT NOT NULL, source TEXT DEFAULT '',
+    first_seen TEXT, PRIMARY KEY(issue_id, alias)
+);
+CREATE TABLE IF NOT EXISTS content_registry (
+    id TEXT PRIMARY KEY, platform TEXT NOT NULL, product TEXT NOT NULL,
+    edition TEXT DEFAULT '', release TEXT DEFAULT '', profile TEXT DEFAULT '',
+    benchmark TEXT NOT NULL, revision TEXT NOT NULL, title TEXT DEFAULT '',
+    checksum TEXT DEFAULT '', license_status TEXT DEFAULT 'unknown',
+    source_url TEXT DEFAULT '', reviewer TEXT DEFAULT '', reviewed_at TEXT,
+    status TEXT DEFAULT 'draft', notes TEXT DEFAULT '', created_at TEXT,
+    UNIQUE(platform, product, release, benchmark, revision, profile)
+);
+CREATE INDEX IF NOT EXISTS idx_content_registry ON content_registry(product, status);
+CREATE TABLE IF NOT EXISTS finding_reviews (
+    id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, actor TEXT DEFAULT 'operator',
+    decision TEXT NOT NULL, rationale TEXT DEFAULT '', status_before TEXT DEFAULT '',
+    status_after TEXT DEFAULT '', created_at TEXT, expires_at TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_finding_reviews ON finding_reviews(finding_id, created_at);
+CREATE TABLE IF NOT EXISTS report_snapshots (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, scope TEXT DEFAULT '{}',
+    filters TEXT DEFAULT '{}', template_revision TEXT DEFAULT '',
+    evidence_digest TEXT DEFAULT '', audience TEXT DEFAULT 'technical',
+    created_at TEXT, path TEXT DEFAULT '', sha256 TEXT DEFAULT '',
+    payload TEXT DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_authorizations_project ON authorizations(project_id, effective_to);
+CREATE INDEX IF NOT EXISTS idx_assessments_project ON assessments(project_id, observed_at);
+CREATE INDEX IF NOT EXISTS idx_artifacts_assessment ON artifacts(assessment_id);
+CREATE INDEX IF NOT EXISTS idx_observations_artifact ON observations(artifact_id);
+CREATE INDEX IF NOT EXISTS idx_observations_asset ON observations(asset_id, observed_at);
+CREATE INDEX IF NOT EXISTS idx_evaluations_observation ON evaluations(observation_id, decided_at);
+CREATE INDEX IF NOT EXISTS idx_issues_project ON issues(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_snapshots_project ON report_snapshots(project_id, created_at);
+
+-- Evaluations are append-only: a later decision must never rewrite an earlier
+-- one (prompt 01 section 4). Deletion stays possible for retention/GDPR.
+CREATE TRIGGER IF NOT EXISTS evaluations_no_update
+BEFORE UPDATE ON evaluations
+BEGIN SELECT RAISE(ABORT, 'evaluations are append-only'); END;
+
 
 CREATE INDEX IF NOT EXISTS idx_targets_project ON targets(project_id);
 CREATE INDEX IF NOT EXISTS idx_scans_project ON scans(project_id);
@@ -240,6 +332,20 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for column in ("expires_at", "weekdays"):
         if column not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
             conn.execute(f"ALTER TABLE schedules ADD COLUMN {column} TEXT")
+    review_cols = {r[1] for r in conn.execute("PRAGMA table_info(finding_reviews)")}
+    if review_cols and "expires_at" not in review_cols:
+        conn.execute("ALTER TABLE finding_reviews ADD COLUMN expires_at TEXT DEFAULT ''")
+    assessment_cols = {r[1] for r in conn.execute("PRAGMA table_info(assessments)")}
+    if assessment_cols and "cancellation_ack" not in assessment_cols:
+        conn.execute("ALTER TABLE assessments ADD COLUMN cancellation_ack INTEGER DEFAULT 0")
+    snapshot_cols = {r[1] for r in conn.execute("PRAGMA table_info(report_snapshots)")}
+    if snapshot_cols and "payload" not in snapshot_cols:
+        conn.execute("ALTER TABLE report_snapshots ADD COLUMN payload TEXT DEFAULT '{}'")
+    scan_cols = {r[1] for r in conn.execute("PRAGMA table_info(scans)")}
+    if "authorization_id" not in scan_cols:
+        conn.execute("ALTER TABLE scans ADD COLUMN authorization_id TEXT DEFAULT ''")
+    if "scan_type" not in scan_cols:
+        conn.execute("ALTER TABLE scans ADD COLUMN scan_type TEXT DEFAULT 'vulnerability'")
     if "approval" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
         conn.execute("ALTER TABLE schedules ADD COLUMN approval TEXT")
         conn.execute("UPDATE schedules SET enabled=0, next_run_at=NULL")

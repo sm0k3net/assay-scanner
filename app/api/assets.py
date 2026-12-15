@@ -30,16 +30,36 @@ _CURRENT = """assets a LEFT JOIN inventory_history i ON i.id=(
     SELECT h.id FROM inventory_history h WHERE h.asset_id=a.id AND h.source='management'
     ORDER BY h.observed DESC,h.id DESC LIMIT 1)"""
 _OS = """coalesce(nullif(a.os_name,''),json_extract(i.payload,'$.product'),'')"""
+# Distro names that mean "Linux" for filtering and icons. The stored os_family is
+# often a distro ("debian", "ubuntu") rather than a family, so a naive equality
+# filter on "linux" hid exactly those assets.
+_LINUX_DISTROS = (
+    "linux", "debian", "ubuntu", "fedora", "centos", "rhel", "red hat", "redhat",
+    "rocky", "almalinux", "alma", "alpine", "kali", "arch", "suse", "sles",
+    "opensuse", "oracle", "amazon", "gentoo", "slackware", "mageia", "void",
+)
+_LINUX_IN = ",".join(f"'{name}'" for name in _LINUX_DISTROS)
+_LINUX_OS = " OR ".join(f"lower({_OS}) LIKE '{name}%'" for name in _LINUX_DISTROS)
+
 _FAMILY = f"""CASE
+    WHEN lower(a.os_family) IN ({_LINUX_IN}) THEN 'linux'
+    WHEN lower(a.os_family) LIKE '%windows%' THEN 'windows'
+    WHEN lower(a.os_family) LIKE '%mac%' OR lower(a.os_family) LIKE '%os x%' THEN 'macos'
     WHEN lower(a.os_family) NOT IN ('','unknown','other') THEN lower(a.os_family)
     WHEN lower({_OS}) LIKE '%windows%' THEN 'windows'
-    WHEN lower({_OS}) LIKE '%linux%' OR lower({_OS}) LIKE 'ubuntu%'
-      OR lower({_OS}) LIKE 'debian%' OR lower({_OS}) LIKE 'fedora%'
-      OR lower({_OS}) LIKE 'centos%' OR lower({_OS}) LIKE 'rhel%' THEN 'linux'
+    WHEN {_LINUX_OS} THEN 'linux'
     WHEN lower({_OS}) LIKE 'macos%' OR lower({_OS}) LIKE 'mac os%' THEN 'macos'
     WHEN coalesce(a.os_name,'')='' THEN coalesce(json_extract(i.payload,'$.platform'),'unknown')
-    ELSE coalesce(nullif(lower(a.os_family),''),'other') END"""
+    ELSE 'unknown' END"""
+
+# The specific distribution stays visible separately from the family bucket.
+_DISTRO = f"""CASE
+    WHEN lower(a.os_family) NOT IN ('','unknown','other') THEN lower(a.os_family)
+    WHEN {_LINUX_OS} OR lower({_OS}) LIKE '%windows%' OR lower({_OS}) LIKE 'mac%'
+      THEN lower({_OS})
+    ELSE '' END"""
 _CURRENT_SELECT = f"""SELECT a.*, p.name AS project_name, {_FAMILY} AS family_hint,
+    {_DISTRO} AS distro_hint,
     {_OS} AS system_name, CASE WHEN coalesce(a.os_name,'')=''
     THEN json_extract(i.payload,'$.release') ELSE a.os_version END AS system_version,
     CASE WHEN coalesce(a.os_name,'')='' AND i.id IS NOT NULL THEN 'management'
@@ -130,6 +150,7 @@ def serialize_asset(row: dict, by_asset: dict | None = None,
         "host": row.get("host") or "", "ip": row.get("ip") or "",
         "hostname": row.get("hostname") or "",
         "os_family": row.get("family_hint") or row.get("os_family") or "",
+        "os_distro": row.get("distro_hint") or row.get("os_family") or "",
         "os_name": row.get("system_name", row.get("os_name")) or "",
         "os_source": row.get("system_source") or "",
         "os_version": row.get("system_version", row.get("os_version")) or "",

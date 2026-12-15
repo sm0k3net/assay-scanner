@@ -10,8 +10,8 @@ from starlette.datastructures import MutableHeaders
 
 from . import config, db
 from .access import Access
-from .api import (assets, credentials, findings, monitoring, projects, reports, scans,
-                  schedules, status, system, topology)
+from .api import (assets, credentials, evidence, findings, mcp, monitoring, projects, reports,
+                  scans, schedules, status, system, topology)
 from .core import scanning, scheduler
 
 DESCRIPTION = """
@@ -128,6 +128,8 @@ app.include_router(topology.router, prefix="/api")
 app.include_router(credentials.router, prefix="/api")
 app.include_router(schedules.router, prefix="/api")
 app.include_router(reports.router, prefix="/api")
+app.include_router(evidence.router, prefix="/api")
+app.include_router(mcp.router)
 
 
 @app.get("/favicon.ico", include_in_schema=False)

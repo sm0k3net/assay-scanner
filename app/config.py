@@ -50,6 +50,11 @@ _CHROME_CANDIDATES = [
 ]
 CHROME_PATH = next((p for p in _CHROME_CANDIDATES if p and Path(p).exists()), "")
 
+# PEASS-ng enumeration scripts are not bundled (their licence is not ours to
+# redistribute). Operators place linpeas.sh / winpeas.bat here, or point the
+# adapter at a specific file with the `script` option.
+PEASS_DIR = Path(_env("PEASS_DIR", BASE_DIR / "app" / "resources" / "peass"))
+
 # Authorization gate. A scan cannot be created without explicit confirmation.
 REQUIRE_AUTHORIZATION = _env("REQUIRE_AUTHZ", "1") != "0"
 
@@ -78,6 +83,32 @@ PHASES = [
     ("reporting", "Reporting"),
 ]
 
+# Scan types group tools by intent. A scan of one type may only use that type's
+# tools, so "cloud audit" can never silently run a network scan.
+SCAN_TYPES = {
+    "vulnerability": {
+        "label": "Vulnerability scanning",
+        "description": ("Network and web vulnerability assessment: discovery, "
+                        "fingerprinting, CVE/template checks and safe web tests."),
+        "tools": ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu",
+                  "whatweb", "ffuf", "nuclei", "nikto", "zap", "searchsploit",
+                  "param_fuzz", "wapiti", "sqlmap", "hydra"],
+    },
+    "infrastructure": {
+        "label": "Infrastructure security audit",
+        "description": ("Host patching, configuration and lifecycle assurance over "
+                        "nmap plus authenticated Linux/Windows checks."),
+        "tools": ["nmap", "nmap_vuln", "ssh_inventory", "linux_audit", "windows_audit",
+                  "linpeas", "winpeas"],
+    },
+    "cloud": {
+        "label": "Cloud security audit",
+        "description": ("Read-only cloud account configuration review against a CIS "
+                        "baseline. Currently AWS."),
+        "tools": ["aws_audit"],
+    },
+}
+
 PROFILES = {
     "quick": {
         "label": "Quick",
@@ -88,14 +119,15 @@ PROFILES = {
         "label": "Standard",
         "description": "Safe full assessment: discovery, enumeration, CVE and web checks, ZAP. No exploitation.",
         "tools": ["nmap", "nmap_vuln", "subfinder", "whatweb", "ffuf",
-                  "ssh_inventory", "nuclei", "nikto", "searchsploit", "zap"],
+                  "nuclei", "nikto", "searchsploit", "zap"],
     },
     "deep": {
         "label": "Deep",
         "description": "Everything, including SQLi verification and credential checks. Intrusive — authorized targets only.",
         "tools": ["nmap", "nmap_vuln", "subfinder", "whatweb", "ffuf",
-                  "amass", "dnsx", "naabu", "ssh_inventory", "nuclei", "nikto",
-                  "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap", "hydra"],
+                  "amass", "dnsx", "naabu", "nuclei",
+                  "nikto", "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap",
+                  "hydra"],
     },
     "custom": {
         "label": "Custom",
@@ -139,3 +171,33 @@ def load_api_key() -> str:
     if not key:
         raise RuntimeError("Empty API key file")
     return key
+
+
+def attestation_keys() -> dict[str, bytes]:
+    """Provider trust anchors for signed assessment attestations.
+
+    ``ASSAY_ATTESTATION_KEYS`` is a JSON object mapping provider id to a hex key
+    (at least 32 hex characters). Read on every call so a rotated key does not
+    require a restart and tests can inject one.
+    """
+    import json
+
+    raw = (_env("ATTESTATION_KEYS", "") or "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    keys: dict[str, bytes] = {}
+    for provider, value in parsed.items():
+        try:
+            key = bytes.fromhex(str(value).strip())
+        except ValueError:
+            continue
+        if len(key) < 16:
+            continue
+        keys[str(provider).strip().lower()] = key
+    return keys

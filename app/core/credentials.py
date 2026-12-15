@@ -18,7 +18,11 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from .. import config, db
 
-AUTH_TYPES = {"password", "key"}
+AUTH_TYPES = {"password", "key", "windows", "aws", "http"}
+
+# auth_type -> transport protocol used to pick a credential for a tool.
+PROTOCOLS = {"password": "ssh", "key": "ssh", "windows": "winrm",
+             "aws": "aws", "http": "http"}
 _KEY_LOCK = threading.Lock()
 _FERNET_CACHE: dict[str, tuple[float, Fernet]] = {}
 
@@ -171,7 +175,8 @@ def create_credential(project_id: str, data: dict[str, Any],
     ts = db.now()
     db.insert("credentials", {
         "id": credential_id, "project_id": project_id, "name": name[:120],
-        "protocol": "ssh", "username": username[:120], "auth_type": auth_type,
+        "protocol": PROTOCOLS.get(auth_type, "ssh"),
+        "username": username[:120], "auth_type": auth_type,
         "secret_enc": encrypt(str(secret)),
         "passphrase_enc": encrypt(passphrase) if passphrase else "",
         "target": str(data.get("target") or "").strip()[:300], "port": port,
@@ -297,3 +302,33 @@ def status() -> dict:
     return {"total": int((row or {}).get("c") or 0),
             "with_secret": int((row or {}).get("with_secret") or 0),
             "key_present": _key_path().exists()}
+
+
+def protocol_of(credential: dict | None) -> str:
+    """Transport a credential is valid for (ssh, winrm, aws, http)."""
+    if not isinstance(credential, dict):
+        return ""
+    auth_type = str(credential.get("auth_type") or "password").lower()
+    return PROTOCOLS.get(auth_type, "ssh")
+
+
+def select_credential(credentials: list[dict] | None, protocol: str,
+                      host: str = "") -> dict | None:
+    """Pick the credential a tool should use.
+
+    Preference: an exact target match, then the first credential of the right
+    protocol. A credential of another protocol is never substituted, so a Windows
+    credential cannot silently drive an SSH collector.
+    """
+    wanted = {
+        "ssh": {"ssh"}, "winrm": {"winrm"}, "aws": {"aws"}, "http": {"http"},
+    }.get(protocol, {protocol})
+    candidates = [item for item in (credentials or [])
+                  if isinstance(item, dict) and protocol_of(item) in wanted]
+    if not candidates:
+        return None
+    if host:
+        for item in candidates:
+            if str(item.get("target") or "").strip().lower() == str(host).strip().lower():
+                return item
+    return candidates[0]

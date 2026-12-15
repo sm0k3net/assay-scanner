@@ -15,14 +15,36 @@ const PROFILES = {
   standard: {
     label: "Standard",
     description: "Discovery, web enumeration, CVE correlation and baseline web checks.",
-    tools: ["nmap", "nmap_vuln", "subfinder", "whatweb", "ffuf", "ssh_inventory", "nuclei", "nikto", "searchsploit", "zap"],
+    tools: ["nmap", "nmap_vuln", "subfinder", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap"],
   },
   deep: {
     label: "Deep",
     description: "Everything, including credential checks. Intrusive — authorized targets only.",
-    tools: ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu", "whatweb", "ffuf", "ssh_inventory", "nuclei", "nikto", "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap", "hydra"],
+    tools: ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap", "hydra"],
   },
   custom: { label: "Custom", description: "Pick exactly the tools you need from the catalog.", tools: [] },
+};
+
+// Mirrors app/config.py:SCAN_TYPES. A scan may only use tools from its type.
+const SCAN_TYPES = {
+  vulnerability: {
+    label: "Vulnerability scanning",
+    hint: "Network and web assessment: discovery, CVEs, templates, safe web tests.",
+    tools: ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu", "whatweb",
+            "ffuf", "nuclei", "nikto", "zap", "searchsploit", "param_fuzz", "wapiti",
+            "sqlmap", "hydra"],
+  },
+  infrastructure: {
+    label: "Infrastructure security audit",
+    hint: "Host patching, configuration and privilege-escalation review (nmap + SSH/WinRM).",
+    tools: ["nmap", "nmap_vuln", "ssh_inventory", "linux_audit", "windows_audit",
+            "linpeas", "winpeas"],
+  },
+  cloud: {
+    label: "Cloud security audit",
+    hint: "Read-only cloud configuration review against a CIS baseline (AWS).",
+    tools: ["aws_audit"],
+  },
 };
 
 const PHASES = [
@@ -76,7 +98,6 @@ const DEFAULT_OPTIONS = {
   max_retries: 1,
   version_intensity: 5,
   host_timeout: 0,
-  ffuf_verify: true,
   ffuf_autocalibrate: true,
   ffuf_threads: 40,
   ffuf_extensions: ".php,.bak,.old,.zip",
@@ -91,7 +112,13 @@ const DEFAULT_OPTIONS = {
   sqlmap_forms: true,
   hydra_allow_bruteforce: false,
   hydra_acknowledge: false,
+  credential_ids: [],
   credential_id: "",
+  allow_peass: false,
+  linpeas_script: "",
+  winpeas_script: "",
+  aws_profile: "",
+  aws_region: "",
 };
 
 function initialState() {
@@ -108,6 +135,7 @@ function initialState() {
     projectsLoaded: false,
     name: "",
     profile: "standard",
+    scanType: "vulnerability",
     tools: new Set(),
     catalog: [],
     options: { ...DEFAULT_OPTIONS },
@@ -139,8 +167,24 @@ function selectedTargets() {
   return state.targets.filter((target) => state.selected.has(target.id));
 }
 
+function typeToolNames() {
+  return new Set((SCAN_TYPES[state.scanType] || SCAN_TYPES.vulnerability).tools);
+}
+
 function toolByPhase(phase) {
-  return state.catalog.filter((tool) => (tool.phase || "vulnerability-analysis") === phase);
+  const allowed = typeToolNames();
+  return state.catalog.filter((tool) => (tool.phase || "vulnerability-analysis") === phase
+    && allowed.has(tool.name));
+}
+
+function defaultToolsForType() {
+  const allowed = typeToolNames();
+  const wanted = state.scanType === "vulnerability"
+    ? (PROFILES[state.profile]?.tools || [])
+    : [...allowed];
+  return state.catalog.filter((tool) => tool.available !== false && allowed.has(tool.name)
+    && (state.scanType !== "vulnerability" || wanted.includes(tool.name)))
+    .map((tool) => tool.name);
 }
 
 function availableTools() {
@@ -157,6 +201,22 @@ function profileFor(tools) {
     if (key !== "custom" && [...profile.tools].sort().join(",") === names) return key;
   }
   return "custom";
+}
+
+const CREDENTIAL_GROUPS = [
+  ["ssh", "Linux / SSH"],
+  ["winrm", "Windows / WinRM"],
+  ["aws", "Cloud / AWS"],
+  ["http", "Web session"],
+];
+
+function credentialGroups(selected) {
+  const chosen = new Set(selected || []);
+  return CREDENTIAL_GROUPS.map(([protocol, label]) => {
+    const list = state.credentials.filter((credential) => (credential.protocol || "ssh") === protocol);
+    if (!list.length) return "";
+    return `<optgroup label="${esc(label)}">${list.map((credential) => `<option value="${esc(credential.id)}" ${chosen.has(credential.id) ? "selected" : ""}>${esc(credentialLabel(credential))}</option>`).join("")}</optgroup>`;
+  }).join("");
 }
 
 function credentialLabel(credential) {
@@ -188,6 +248,13 @@ function stepScope() {
           <option value="">Select a project…</option>
           ${state.projects.map((project) => `<option value="${esc(project.id)}" ${project.id === state.projectId ? "selected" : ""}>${esc(project.name)}${project.client && !project.name.toLowerCase().includes(project.client.toLowerCase()) ? ` (${esc(project.client)})` : ""}</option>`).join("")}
         </select>
+      </div>
+      <div class="field full">
+        <label for="wz-type">Scan type <span class="req">*</span></label>
+        <select class="select" id="wz-type">
+          ${Object.entries(SCAN_TYPES).map(([key, value]) => `<option value="${key}" ${key === state.scanType ? "selected" : ""}>${esc(value.label)}</option>`).join("")}
+        </select>
+        <span class="hint">${esc((SCAN_TYPES[state.scanType] || SCAN_TYPES.vulnerability).hint)}</span>
       </div>
       <div class="field">
         <label for="wz-name">Scan name <span class="hint" style="font-weight:400">optional</span></label>
@@ -312,6 +379,14 @@ function stepConfigure() {
             </select>
           </div>
           <div class="field"><label for="opt-host-timeout">Per-host timeout <span class="hint" style="font-weight:400">seconds</span></label><input class="input" id="opt-host-timeout" type="number" min="0" max="3600" data-opt="host_timeout" value="${esc(options.host_timeout)}"><span class="hint">0 = no per-host cap.</span></div>
+          <div class="field full">
+            <label class="check"><input type="checkbox" data-opt="allow_peass" ${options.allow_peass ? "checked" : ""}> Authorize privilege-escalation enumeration (LinPEAS / WinPEAS)</label>
+            <span class="hint">Intrusive: runs an operator-supplied PEASS script on the target. Scripts are not bundled; place them in ASSAY_PEASS_DIR.</span>
+          </div>
+          <div class="field"><label for="opt-linpeas">LinPEAS script path</label><input class="input mono" id="opt-linpeas" data-opt="linpeas_script" value="${esc(options.linpeas_script)}" placeholder="~/peass/linpeas.sh"></div>
+          <div class="field"><label for="opt-winpeas">WinPEAS script path</label><input class="input mono" id="opt-winpeas" data-opt="winpeas_script" value="${esc(options.winpeas_script)}" placeholder="~/peass/winpeas.bat"></div>
+          <div class="field"><label for="opt-aws-profile">AWS profile <span class="hint" style="font-weight:400">optional</span></label><input class="input mono" id="opt-aws-profile" data-opt="aws_profile" value="${esc(options.aws_profile)}" placeholder="default"><span class="hint">Only used by the AWS cloud audit tool when no Cloud/AWS credential is selected above. A project credential always takes precedence.</span></div>
+          <div class="field"><label for="opt-aws-region">AWS region <span class="hint" style="font-weight:400">optional</span></label><input class="input mono" id="opt-aws-region" data-opt="aws_region" value="${esc(options.aws_region)}" placeholder="eu-central-1"><span class="hint">Empty = every enabled region is discovered and audited. Set a comma list (e.g. us-east-1,eu-west-1) to bound the run.</span></div>
         </div>
 
         <div class="divider mt-16 mb-16"></div>
@@ -341,7 +416,6 @@ function stepConfigure() {
           <div class="field"><label for="opt-ffuf-threads">Threads</label><input class="input" id="opt-ffuf-threads" type="number" min="1" max="200" data-opt="ffuf_threads" value="${esc(options.ffuf_threads)}"></div>
           <div class="field"><label for="opt-ffuf-ext">Extensions</label><input class="input mono" id="opt-ffuf-ext" data-opt="ffuf_extensions" value="${esc(options.ffuf_extensions)}" placeholder=".php,.bak,.old,.zip"><span class="hint">Comma-separated suffixes tried for every word. Empty disables.</span></div>
           <div class="field" style="justify-content:flex-end;gap:8px">
-            <label class="check"><input type="checkbox" data-opt="ffuf_verify" ${options.ffuf_verify ? "checked" : ""}> Verify candidate content with a real GET</label>
             <label class="check"><input type="checkbox" data-opt="ffuf_autocalibrate" ${options.ffuf_autocalibrate ? "checked" : ""}> Auto-calibrate against soft-404 baselines</label>
             <label class="check"><input type="checkbox" data-opt="ffuf_recursion" ${options.ffuf_recursion ? "checked" : ""}> Recurse into discovered directories (slower)</label>
           </div>
@@ -379,19 +453,18 @@ function stepConfigure() {
         </div>
 
         <div class="divider mt-16 mb-16"></div>
-        <p class="detail-label">Credentialed inventory · read-only SSH</p>
+        <p class="detail-label">Credentials · select every account this scan may use</p>
         <div class="form-grid">
           <div class="field full">
-            <label for="opt-credential">SSH credential</label>
-            <select class="select" id="opt-credential" data-opt="credential_id" ${state.credentialsError ? "disabled" : ""}>
-              <option value="">No credential — unauthenticated scan</option>
-              ${state.credentials.map((credential) => `<option value="${esc(credential.id)}" ${credential.id === options.credential_id ? "selected" : ""}>${esc(credentialLabel(credential))}</option>`).join("")}
+            <label for="opt-credentials">Bound credentials</label>
+            <select class="select" id="opt-credentials" multiple size="${Math.min(6, Math.max(3, state.credentials.length))}" ${state.credentialsError ? "disabled" : ""}>
+              ${credentialGroups(options.credential_ids || [])}
             </select>
             <span class="hint">${state.credentialsError
               ? esc(state.credentialsError)
               : state.credentials.length
-                ? "Secrets are write-only and never shown. Selecting a credential enables read-only SSH inventory."
-                : `No credentials stored for this project. <a href="#/projects/${esc(state.projectId)}?tab=credentials">Add an SSH credential</a> to inventory packages and missing patches.`}</span>
+                ? "Each tool uses only the credential of its own transport: SSH for Linux, WinRM for Windows, AWS keys for cloud, header/cookie for web. Secrets are write-only."
+                : `No credentials stored for this project. <a href="#/projects/${esc(state.projectId)}?tab=credentials">Add credentials</a> to enable authenticated assessment.`}</span>
           </div>
         </div>
 
@@ -428,9 +501,9 @@ function optionChips() {
     `ports ${o.ports}`,
     `nuclei: ${o.nuclei_severity || "default"}`,
     o.nuclei_tags ? `tags ${o.nuclei_tags}` : "",
-    `ffuf: ${o.ffuf_autocalibrate ? "auto-calibrated" : "raw"}${o.ffuf_verify ? " · verified" : ""}`,
+    `ffuf: ${o.ffuf_autocalibrate ? "auto-calibrated" : "raw"}`,
     `sqlmap L${o.sqlmap_level}/R${o.sqlmap_risk}${o.sqlmap_forms ? " · forms" : ""}`,
-    o.credential_id ? "SSH credential" : "",
+    (Array.isArray(o.credential_ids) && o.credential_ids.length) ? `${o.credential_ids.length} credential${o.credential_ids.length === 1 ? "" : "s"}` : "",
   ].filter(Boolean);
   return chips.map((chip) => `<span class="chip">${esc(chip)}</span>`).join("");
 }
@@ -439,7 +512,8 @@ function stepAuthorize() {
   const targets = selectedTargets();
   const tools = availableTools();
   const intrusive = intrusiveTools();
-  const credential = state.credentials.find((item) => item.id === state.options.credential_id);
+  const boundIds = Array.isArray(state.options.credential_ids) ? state.options.credential_ids : [];
+  const boundCreds = state.credentials.filter((item) => boundIds.includes(item.id));
   return `<div class="wizard-body">
     <div class="wizard-head" style="margin-bottom:16px">
       <h2 class="wizard-title">Review &amp; authorize</h2>
@@ -450,7 +524,7 @@ function stepAuthorize() {
       <div class="summary-block"><div class="summary-label">Project</div><div class="summary-value">${esc(state.project?.name || "—")}</div><div class="hint">${esc(state.project?.client || "")}</div></div>
       <div class="summary-block"><div class="summary-label">Targets</div><div class="summary-value">${fmtNumber(targets.length)} selected</div><div class="hint mono truncate" title="${esc(targets.map((target) => target.value).join(", "))}">${esc(targets.slice(0, 3).map((target) => target.value).join(", "))}${targets.length > 3 ? " …" : ""}</div></div>
       <div class="summary-block"><div class="summary-label">Profile</div><div class="summary-value">${esc(PROFILES[state.profile].label)}</div><div class="summary-tools">${tools.slice(0, 8).map((tool) => `<span class="chip chip-mono">${esc(tool.name)}</span>`).join("")}${tools.length > 8 ? `<span class="chip">+${tools.length - 8}</span>` : ""}</div></div>
-      <div class="summary-block"><div class="summary-label">Credential</div><div class="summary-value" style="font-size:12px">${credential ? esc(credential.name || "SSH credential") : "Unauthenticated"}</div><div class="hint">${credential ? esc(`${credential.username || ""}@${credential.target || "target"}${credential.port ? `:${credential.port}` : ""}`) : "No credential selected"}</div></div>
+      <div class="summary-block"><div class="summary-label">Credentials</div><div class="summary-value" style="font-size:12px">${boundCreds.length ? esc(boundCreds.map((item) => item.protocol || "ssh").join(", ")) : "Unauthenticated"}</div><div class="hint">${boundCreds.length ? esc(boundCreds.map((item) => item.name || "credential").join(" · ")) : "No credential selected"}</div></div>
     </div>
 
     <div class="row-between mt-24 mb-8"><h2 class="card-title">Execution options</h2><span class="hint">Applied to this run only</span></div>
@@ -505,6 +579,7 @@ async function loadProject(projectId) {
   state.credentials = [];
   state.credentialsError = "";
   state.options.credential_id = "";
+  state.options.credential_ids = [];
   state.error = "";
   if (!projectId) {
     state.loadingTargets = false;
@@ -554,34 +629,49 @@ function setStep(next) {
 }
 
 function buildOptions() {
-  const options = {
-    ports: state.options.ports,
-    nmap_ports: state.options.ports,
-    rate_limit: Number(state.options.rate_limit) || 150,
-    rate: Number(state.options.rate_limit) || 150,
-    max_hosts: Number(state.options.max_hosts) || 512,
-    tool_timeout: Number(state.options.tool_timeout) || 900,
-    ffuf_verify: Boolean(state.options.ffuf_verify),
-    verify: Boolean(state.options.ffuf_verify),
-    autocalibrate: Boolean(state.options.ffuf_autocalibrate),
-    threads: Number(state.options.ffuf_threads) || 40,
-    tags: state.options.nuclei_tags.trim(),
-    exclude_tags: state.options.nuclei_exclude_tags.trim(),
-    nuclei_tags: state.options.nuclei_tags.trim(),
-    nuclei_exclude_tags: state.options.nuclei_exclude_tags.trim(),
-    nuclei_severity: state.options.nuclei_severity,
-    severity: state.options.nuclei_severity,
-    level: Number(state.options.sqlmap_level) || 1,
-    risk: Number(state.options.sqlmap_risk) || 1,
-    forms: Boolean(state.options.sqlmap_forms),
-    sqlmap_level: Number(state.options.sqlmap_level) || 1,
-    sqlmap_risk: Number(state.options.sqlmap_risk) || 1,
-    sqlmap_forms: Boolean(state.options.sqlmap_forms),
-    allow_credential_attacks: Boolean(state.options.hydra_allow_bruteforce && state.options.hydra_acknowledge),
-    hydra_acknowledge: Boolean(state.options.hydra_acknowledge),
-    credential_id: state.options.credential_id || "",
+  // Canonical option names only: the backend contract is derived from the
+  // adapters (see app/core/scanning.py:known_options), so aliases such as
+  // `threads`/`tags` are rejected. Keep this map in step with the adapters'
+  // default_options -- tests/test_options_contract.py guards the backend side.
+  const o = state.options;
+  return {
+    ports: o.ports,
+    nmap_ports: o.ports,
+    rate_limit: Number(o.rate_limit) || 150,
+    max_hosts: Number(o.max_hosts) || 512,
+    tool_timeout: Number(o.tool_timeout) || 900,
+    ffuf_threads: Number(o.ffuf_threads) || 40,
+    ffuf_extensions: o.ffuf_extensions,
+    ffuf_autocalibrate: Boolean(o.ffuf_autocalibrate),
+    ffuf_recursion: Boolean(o.ffuf_recursion),
+    nuclei_tags: o.nuclei_tags.trim(),
+    nuclei_exclude_tags: o.nuclei_exclude_tags.trim(),
+    nuclei_severity: o.nuclei_severity,
+    nuclei_dast: Boolean(o.nuclei_dast),
+    nmap_min_rate: Number(o.min_rate) || 0,
+    nmap_max_retries: Number(o.max_retries) || 1,
+    nmap_version_intensity: Number(o.version_intensity) || 5,
+    nmap_host_timeout: Number(o.host_timeout) || 0,
+    nmap_discovery: Boolean(o.discovery),
+    nmap_discovery_probes: o.discovery_probes,
+    nmap_discovery_timeout: Number(o.discovery_timeout) || 90,
+    nmap_discovery_fallback: Boolean(o.discovery_fallback),
+    nmap_pn: Boolean(o.pn),
+    sqlmap_level: Number(o.sqlmap_level) || 1,
+    sqlmap_risk: Number(o.sqlmap_risk) || 1,
+    sqlmap_forms: Boolean(o.sqlmap_forms),
+    zap_mode: o.zap_mode,
+    allow_credential_attacks: Boolean(o.hydra_allow_bruteforce && o.hydra_acknowledge),
+    hydra_acknowledge: Boolean(o.hydra_acknowledge),
+    credential_ids: Array.isArray(o.credential_ids) ? o.credential_ids : [],
+    credential_id: (Array.isArray(o.credential_ids) && o.credential_ids[0]) || o.credential_id || "",
+    linpeas_allow_peass: Boolean(o.allow_peass),
+    linpeas_script: String(o.linpeas_script || "").trim(),
+    winpeas_allow_peass: Boolean(o.allow_peass),
+    winpeas_script: String(o.winpeas_script || "").trim(),
+    aws_audit_profile: String(o.aws_profile || "").trim(),
+    aws_audit_region: String(o.aws_region || "").trim(),
   };
-  return options;
 }
 
 async function launchScan() {
@@ -596,6 +686,7 @@ async function launchScan() {
       project_id: state.projectId,
       name: state.name.trim() || undefined,
       profile: state.profile,
+      scan_type: state.scanType,
       target_ids: [...state.selected],
       tools: [...state.tools],
       options: buildOptions(),
@@ -645,9 +736,8 @@ export async function wizardView(ctx) {
     state.projectId = state.projects[0].id;
   }
   state.project = state.projects.find((project) => project.id === state.projectId) || null;
-  const profileNames = new Set(PROFILES.standard.tools);
-  state.tools = new Set(state.catalog.filter((tool) => tool.available !== false && profileNames.has(tool.name)).map((tool) => tool.name));
   state.profile = "standard";
+  state.tools = new Set(defaultToolsForType());
 
   outlet.innerHTML = `<div class="page-head">
     <div class="page-head-main">
@@ -700,7 +790,10 @@ export async function wizardView(ctx) {
       state.profile = profile.dataset.profile;
       if (state.profile !== "custom") {
         const names = new Set(PROFILES[state.profile].tools);
-        state.tools = new Set(state.catalog.filter((tool) => tool.available !== false && names.has(tool.name)).map((tool) => tool.name));
+        const allowed = typeToolNames();
+        state.tools = new Set(state.catalog.filter((tool) =>
+          tool.available !== false && names.has(tool.name) && allowed.has(tool.name))
+          .map((tool) => tool.name));
       }
       render({ preserveScroll: true });
     }
@@ -708,6 +801,13 @@ export async function wizardView(ctx) {
 
   root.addEventListener("change", (event) => {
     const target = event.target;
+    if (target.id === "wz-type") {
+      state.scanType = SCAN_TYPES[target.value] ? target.value : "vulnerability";
+      state.tools = new Set(defaultToolsForType());
+      state.profile = profileFor(state.tools);
+      render({ preserveScroll: true });
+      return;
+    }
     if (target.id === "wz-project") {
       loadProject(target.value);
       return;
@@ -756,11 +856,11 @@ export async function wizardView(ctx) {
       if (hint) hint.textContent = state.auth.confirmed ? "Authorization confirmed." : "Required — confirm authorization to launch.";
       return;
     }
-    if (target.id === "opt-credential") {
-      state.options.credential_id = target.value;
-      if (target.value && state.catalog.some((tool) => tool.name === "ssh_inventory" && tool.available !== false)) {
-        state.tools.add("ssh_inventory");
-      }
+    if (target.id === "opt-credentials") {
+      // Never infer tools from a credential: a cloud scan must not gain
+      // ssh_inventory (or a web scan gain a shell collector).
+      state.options.credential_ids = [...target.selectedOptions].map((option) => option.value);
+      state.options.credential_id = state.options.credential_ids[0] || "";
       render({ preserveScroll: true });
       return;
     }

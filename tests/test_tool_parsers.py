@@ -342,6 +342,7 @@ def test_registry_discovers_all_adapters():
     assert set(tool_names()) == {
         "nmap", "nmap_vuln", "nuclei", "searchsploit", "zap", "ffuf", "wapiti",
         "sqlmap", "hydra", "subfinder", "amass", "whatweb", "nikto", "ssh_inventory",
+        "linux_audit", "aws_audit", "windows_audit", "linpeas", "winpeas",
         "dnsx", "naabu", "param_fuzz",
     }
 
@@ -929,8 +930,10 @@ def test_hydra_authorized_finds_credential(tmp_path):
     finding = outcome.findings[0]
     assert finding["severity"] == "critical"
     assert "root" in finding["name"]
-    assert "toor" in finding["evidence"]
-    assert "password: toor" in finding["evidence"]
+    # Recovered passwords are evidence of compromise, never stored: the finding
+    # carries a non-reversible marker so it is safe to export in a report.
+    assert "toor" not in finding["evidence"]
+    assert "sha256:" in finding["evidence"]
 
 
 def test_hydra_degrades_when_binary_missing(tmp_path):

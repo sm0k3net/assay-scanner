@@ -469,7 +469,7 @@ export async function projectView(ctx) {
     const list = credentials || [];
     el.innerHTML = `<section class="card">
       <div class="card-head">
-        <div><h2 class="card-title">SSH credentials</h2><p class="card-sub">Read-only authenticated inventory. Secrets are encrypted at rest and never displayed.</p></div>
+        <div><h2 class="card-title">Credentials</h2><p class="card-sub">Read-only authenticated inventory. Secrets are encrypted at rest and never displayed.</p></div>
         <button class="btn btn-primary btn-sm" type="button" id="pr-cred-add">${icon("plus")}Add credential</button>
       </div>
       ${list.length ? `<div class="table-wrap"><table class="data table-stack">
@@ -480,11 +480,11 @@ export async function projectView(ctx) {
           <td data-label="Auth"><span class="chip">${esc(credential.auth_type || "password")}</span></td>
           <td data-label="Port" class="mono">${esc(String(credential.port || 22))}</td>
           <td data-label="Created" class="muted nowrap">${credential.created_at ? timeAgo(credential.created_at) : "—"}</td>
-          <td data-label="" class="stack-actions"><div class="row-actions"><button class="icon-btn sm" type="button" data-delete-cred="${esc(credential.id)}" aria-label="Delete credential ${esc(credential.name || "")}" title="Delete credential">${icon("trash")}</button></div></td>
+          <td data-label="" class="stack-actions"><div class="row-actions"><button class="icon-btn sm" type="button" data-edit-cred="${esc(credential.id)}" aria-label="Edit credential ${esc(credential.name || "")}" title="Edit credential">${icon("edit")}</button><button class="icon-btn sm" type="button" data-delete-cred="${esc(credential.id)}" aria-label="Delete credential ${esc(credential.name || "")}" title="Delete credential">${icon("trash")}</button></div></td>
         </tr>`).join("")}</tbody>
       </table></div>` : emptyState({
-        title: "No SSH credentials",
-        text: "Add a read-only SSH credential to inventory installed packages, detect missing patches and confirm OS end-of-life without sudo or writes.",
+        title: "No credentials",
+        text: "Add an SSH credential for host inventory and audits, an AWS access key for cloud audits, or a web session header for authenticated web scanning.",
         iconName: "lock",
         actions: `<button class="btn btn-primary btn-sm" type="button" data-add-cred-inline>${icon("plus")}Add credential</button>`,
       })}
@@ -493,6 +493,10 @@ export async function projectView(ctx) {
     el.querySelector("#pr-cred-add")?.addEventListener("click", () => openCredentialModal());
     el.querySelector("[data-add-cred-inline]")?.addEventListener("click", () => openCredentialModal());
     el.querySelectorAll("[data-delete-cred]").forEach((btn) => btn.addEventListener("click", () => deleteCredential(btn.dataset.deleteCred)));
+    el.querySelectorAll("[data-edit-cred]").forEach((btn) => btn.addEventListener("click", () => {
+      const credential = (credentials || []).find((item) => item.id === btn.dataset.editCred);
+      if (credential) openCredentialModal(credential);
+    }));
   }
 
   async function loadCredentials(force = false) {
@@ -517,61 +521,100 @@ export async function projectView(ctx) {
     }
   }
 
-  function openCredentialModal() {
+  function openCredentialModal(editing = null) {
+    const isEdit = Boolean(editing && editing.id);
     const modal = openModal({
-      title: "Add SSH credential",
-      subtitle: "Read-only inventory only. Assay never runs sudo or writes to the target.",
+      title: isEdit ? "Edit credential" : "Add credential",
+      subtitle: isEdit
+        ? "Update metadata or rotate the secret. Blank secret fields keep the stored value."
+        : "Secrets are encrypted at rest and never returned. SSH and AWS are read-only; Windows uses WinRM; web sessions drive authenticated scanning.",
       body: `<form id="cred-form" class="stack-sm">
         <div class="form-grid" style="gap:12px">
-          <div class="field"><label for="cr-name">Name <span class="req">*</span></label><input class="input" id="cr-name" maxlength="120" placeholder="e.g. Linux fleet read-only"></div>
-          <div class="field"><label for="cr-auth">Authentication</label><select class="select" id="cr-auth"><option value="password">Password</option><option value="key">Private key</option></select></div>
-          <div class="field"><label for="cr-user">Username <span class="req">*</span></label><input class="input mono" id="cr-user" maxlength="120" autocomplete="username" placeholder="aegis-audit"></div>
-          <div class="field"><label for="cr-port">SSH port</label><input class="input" id="cr-port" type="number" min="1" max="65535" value="22"></div>
-          <div class="field full"><label for="cr-target">Target host <span class="req">*</span></label><input class="input mono" id="cr-target" maxlength="255" placeholder="10.10.4.12 or app.example.com"></div>
-          <div class="field full" id="cr-secret-field"><label for="cr-secret">Password <span class="req">*</span></label><input class="input" id="cr-secret" type="password" autocomplete="new-password" placeholder="Write-only — never displayed again"></div>
+          <div class="field"><label for="cr-name">Name <span class="req">*</span></label><input class="input" id="cr-name" maxlength="120" placeholder="e.g. Linux fleet read-only" value="${esc(editing?.name || "")}"></div>
+          <div class="field"><label for="cr-auth">Authentication</label><select class="select" id="cr-auth"><option value="password">SSH password</option><option value="key">SSH private key</option><option value="windows">Windows (WinRM) password</option><option value="aws">AWS access key</option><option value="http">Web session (header / cookie / basic)</option></select></div>
+          <div class="field"><label for="cr-user" id="cr-user-label">Username <span class="req">*</span></label><input class="input mono" id="cr-user" maxlength="120" autocomplete="username" placeholder="aegis-audit" value="${esc(editing?.username || "")}"></div>
+          <div class="field"><label for="cr-port" id="cr-port-label">SSH port</label><input class="input" id="cr-port" type="number" min="1" max="65535" value="${esc(String(editing?.port || 22))}"></div>
+          <div class="field full"><label for="cr-target" id="cr-target-label">Target host <span class="req">*</span></label><input class="input mono" id="cr-target" maxlength="255" placeholder="10.10.4.12 or app.example.com" value="${esc(editing?.target || "")}"></div>
+          <div class="field full" id="cr-secret-field"><label for="cr-secret" id="cr-secret-label">Password <span class="req">*</span></label><input class="input" id="cr-secret" type="password" autocomplete="new-password" placeholder="Write-only — never displayed again"></div>
           <div class="field full" id="cr-key-field" hidden><label for="cr-key">Private key <span class="req">*</span></label><textarea class="textarea mono" id="cr-key" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea><span class="hint">Never displayed after saving. Use a dedicated read-only audit account.</span></div>
-          <div class="field full" id="cr-passphrase-field" hidden><label for="cr-passphrase">Key passphrase <span class="hint" style="font-weight:400">optional, keys only</span></label><input class="input" id="cr-passphrase" type="password" autocomplete="new-password"></div>
+          <div class="field full" id="cr-passphrase-field" hidden><label for="cr-passphrase" id="cr-passphrase-label">Key passphrase <span class="hint" style="font-weight:400">optional, keys only</span></label><input class="input" id="cr-passphrase" type="password" autocomplete="new-password"></div>
         </div>
         <div class="banner banner-info">${icon("lock")}<div class="banner-body"><div class="banner-title">Least privilege</div><div class="banner-text">Only allow the <span class="mono">uname</span>, OS release, hostname and package query commands. Do not use root or sudo-capable accounts.</div></div></div>
         <div id="cr-error" hidden></div>
       </form>`,
-      footer: `<button class="btn btn-ghost" type="button" data-modal-close>Cancel</button><button class="btn btn-primary" type="button" data-save>Add credential</button>`,
+      footer: `<button class="btn btn-ghost" type="button" data-modal-close>Cancel</button><button class="btn btn-primary" type="button" data-save>${isEdit ? "Save changes" : "Add credential"}</button>`,
       onMount(panel) {
         const auth = panel.querySelector("#cr-auth");
         const secretField = panel.querySelector("#cr-secret-field");
         const keyField = panel.querySelector("#cr-key-field");
         const passphraseField = panel.querySelector("#cr-passphrase-field");
         const sync = () => {
-          const isKey = auth.value === "key";
+          const kind = auth.value;
+          const isKey = kind === "key";
+          const isAws = kind === "aws";
+          const isHttp = kind === "http";
+          const isWindows = kind === "windows";
           secretField.hidden = isKey;
           keyField.hidden = !isKey;
-          if (passphraseField) passphraseField.hidden = !isKey;
+          if (passphraseField) passphraseField.hidden = !(isKey || isAws);
           panel.querySelector("#cr-secret").required = !isKey;
           panel.querySelector("#cr-key").required = isKey;
+          panel.querySelector("#cr-user-label").textContent = isAws ? "Access key ID"
+            : isHttp ? "Header name or mode" : "Username";
+          panel.querySelector("#cr-user").placeholder = isAws ? "AKIA…"
+            : isHttp ? "Authorization / Cookie / X-Api-Key / basic / bearer" : "aegis-audit";
+          panel.querySelector("#cr-secret-label").textContent = isAws ? "Secret access key"
+            : isHttp ? "Header value or token"
+            : isWindows ? "Windows password" : "Password";
+          panel.querySelector("#cr-secret").placeholder = isEdit
+            ? "Leave blank to keep the stored secret" : "Write-only — never displayed again";
+          panel.querySelector("#cr-passphrase-label").textContent = isAws
+            ? "Session token (optional)" : "Key passphrase (optional)";
+          panel.querySelector("#cr-target-label").textContent = isAws ? "Region (optional)"
+            : isHttp ? "URL prefix (optional)" : "Target host";
+          panel.querySelector("#cr-target").required = !(isAws || isHttp);
+          panel.querySelector("#cr-port-label").textContent = isWindows ? "WinRM port"
+            : isAws ? "Port" : isHttp ? "Port" : "SSH port";
+          if (!isEdit) {
+            panel.querySelector("#cr-port").value = isWindows ? "5985"
+              : isAws || isHttp ? "443" : "22";
+          }
         };
         auth.addEventListener("change", sync);
+        if (editing?.auth_type) auth.value = editing.auth_type;
+        sync();
         panel.querySelector("[data-save]").addEventListener("click", async (event) => {
           const btn = event.currentTarget;
           const errorBox = panel.querySelector("#cr-error");
           const isKey = auth.value === "key";
+          const secret = isKey ? panel.querySelector("#cr-key").value.trim()
+            : panel.querySelector("#cr-secret").value;
           const payload = {
             name: panel.querySelector("#cr-name").value.trim(),
             username: panel.querySelector("#cr-user").value.trim(),
             auth_type: auth.value,
-            secret: isKey ? panel.querySelector("#cr-key").value.trim() : panel.querySelector("#cr-secret").value,
+            secret: secret || undefined,
             passphrase: panel.querySelector("#cr-passphrase").value || undefined,
             target: panel.querySelector("#cr-target").value.trim(),
             port: Number(panel.querySelector("#cr-port").value) || 22,
           };
-          if (!payload.name || !payload.username || !payload.target || !payload.secret) {
+          const targetRequired = !(auth.value === "aws" || auth.value === "http");
+          if (!payload.name || !payload.username
+              || (targetRequired && !payload.target)
+              || (!isEdit && !secret)) {
             errorBox.hidden = false;
-            errorBox.innerHTML = `<div class="banner banner-warn">${icon("alert")}<div class="banner-body"><div class="banner-title">Missing fields</div><div class="banner-text">Name, username, target and secret are required.</div></div></div>`;
+            errorBox.innerHTML = `<div class="banner banner-warn">${icon("alert")}<div class="banner-body"><div class="banner-title">Missing fields</div><div class="banner-text">Name, username${isEdit ? "" : ", secret"} and (for SSH/Windows) a target are required.</div></div></div>`;
             return;
           }
           setButtonBusy(btn, true, "Saving…");
           try {
-            await api.createCredential(project.id, payload);
-            toast("Credential stored (secret encrypted at rest)", "success");
+            if (isEdit) {
+              await api.updateCredential(editing.id, payload);
+              toast("Credential updated", "success");
+            } else {
+              await api.createCredential(project.id, payload);
+              toast("Credential stored (secret encrypted at rest)", "success");
+            }
             modal.close();
             credentials = null;
             await loadCredentials(true);

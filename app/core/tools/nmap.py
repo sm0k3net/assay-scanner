@@ -38,6 +38,12 @@ from .registry import register
 
 MAX_FINDINGS = 250
 MAX_PORT_ROWS = 2000
+# Shared discovery state is read by every later tool in the scan, so it must be
+# bounded independently of the per-finding caps (a /16 with open ports otherwise
+# grows this without limit).
+MAX_SHARED_SERVICES = 5000
+MAX_SHARED_URLS = 2000
+MAX_SHARED_ASSETS = 500
 MAX_VULNERS_FINDINGS = 50
 MAX_OTHER_SCRIPT_FINDINGS = 30
 MAX_EOL_FINDINGS = 20
@@ -889,6 +895,8 @@ class NmapTool(BaseTool):
                     if key in known_services:
                         continue
                     known_services.add(key)
+                    if len(shared_services) >= MAX_SHARED_SERVICES:
+                        continue
                     shared_services.append({
                         "host": host, "port": int(p["port"]),
                         "protocol": protocol,
@@ -899,7 +907,7 @@ class NmapTool(BaseTool):
                         "cpe": p.get("cpe") or [],
                     })
                 for url in _build_urls(host, record.get("ports") or []):
-                    if url not in shared_urls:
+                    if url not in shared_urls and len(shared_urls) < MAX_SHARED_URLS:
                         shared_urls.append(url)
                 for p in record.get("ports") or []:
                     key = (host, int(p["port"]), str(p.get("protocol") or "tcp"))
@@ -938,7 +946,8 @@ class NmapTool(BaseTool):
                 if not isinstance(shared_assets, list):
                     shared_assets = []
                     ctx.shared["assets"] = shared_assets
-                shared_assets.extend(assets)
+                room = max(0, MAX_SHARED_ASSETS - len(shared_assets))
+                shared_assets.extend(assets[:room])
 
             scripts_run = 0
             script_ids: set[str] = set()

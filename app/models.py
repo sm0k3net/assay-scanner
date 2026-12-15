@@ -81,6 +81,8 @@ class ScanCreate(BaseModel):
     profile: Literal["quick", "standard", "deep", "custom"] = "standard"
     target_ids: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
+    credential_ids: list[str] = Field(default_factory=list, max_length=20)
+    scan_type: Literal["vulnerability", "infrastructure", "cloud"] = "vulnerability"
     options: dict[str, Any] = Field(default_factory=dict)
     authorization: Authorization = Field(default_factory=Authorization)
 
@@ -139,7 +141,7 @@ class CredentialCreate(BaseModel):
     # `app.core.credentials` validates presence/length with a 400 instead.
     name: str = Field(min_length=1, max_length=120)
     username: str = Field(min_length=1, max_length=120)
-    auth_type: Literal["password", "key"] = "password"
+    auth_type: Literal["password", "key", "windows", "aws", "http"] = "password"
     secret: str = ""
     passphrase: str | None = None
     target: str = Field(default="", max_length=300)
@@ -149,7 +151,7 @@ class CredentialCreate(BaseModel):
 class CredentialUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     username: str | None = Field(default=None, min_length=1, max_length=120)
-    auth_type: Literal["password", "key"] | None = None
+    auth_type: Literal["password", "key", "windows", "aws", "http"] | None = None
     secret: str | None = None
     passphrase: str | None = None
     target: str | None = Field(default=None, max_length=300)
@@ -192,3 +194,158 @@ class ScheduleUpdate(ScheduleLimits):
     options: dict[str, Any] | None = None
     interval_hours: int | None = Field(default=None, ge=1, le=24 * 365)
     enabled: bool | None = None
+
+
+# --------------------------------------------------------------------------
+# Assessment assurance (engineering prompt 01)
+# --------------------------------------------------------------------------
+
+class AuthorizationCreate(BaseModel):
+    """Dated authorization over an explicit asset set."""
+
+    purpose: str = Field(default="", max_length=500)
+    approver: str = Field(default="", max_length=200)
+    hosts: list[str] = Field(min_length=1, max_length=1024)
+    effective_from: AwareDatetime | None = None
+    effective_to: AwareDatetime | None = None
+    limitations: str = Field(default="", max_length=2000)
+
+    @field_validator("hosts")
+    @classmethod
+    def _clean_hosts(cls, value: list[str]) -> list[str]:
+        cleaned = [str(item).strip()[:300] for item in value if str(item).strip()]
+        if not cleaned:
+            raise ValueError("at least one asset is required")
+        return cleaned
+
+
+class EvidenceArtifactIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    content_type: str = Field(default="", max_length=120)
+    size: int = Field(default=0, ge=0, le=64 * 1024 * 1024)
+    schema_version: str = Field(default="", max_length=60)
+    verification: Literal["digest-only", "signature-verified", "unverified"] = "digest-only"
+    retention_class: str = Field(default="standard", max_length=60)
+    redacted: bool = False
+
+
+class EvidenceObservationIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    asset_id: str = Field(default="", max_length=80)
+    component: str = Field(default="", max_length=300)
+    domain: str = Field(default="", max_length=80)
+    fact: dict[str, Any] = Field(default_factory=dict)
+    units: str = Field(default="", max_length=40)
+    evidence_ref: str = Field(default="", max_length=500)
+    limitations: list[str] = Field(default_factory=list, max_length=50)
+    observed_at: AwareDatetime | None = None
+
+
+class EvidenceEvaluationIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    observation_index: int = Field(ge=0)
+    result: Literal["pass", "fail", "unknown", "excluded", "disputed", "manual"]
+    policy_revision: str = Field(default="", max_length=120)
+    policy_digest: str = Field(default="", max_length=64)
+    engine_version: str = Field(default="", max_length=40)
+    rationale: str = Field(default="", max_length=4000)
+
+
+class EvidenceAttestation(BaseModel):
+    """Provider signature over the run/endpoint/digest claim (HMAC-SHA256)."""
+
+    model_config = {"extra": "forbid"}
+
+    signature: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class EvidenceCancellation(BaseModel):
+    """Provider-reported cancellation; only an acknowledged one is effective."""
+
+    model_config = {"extra": "forbid"}
+
+    requested: bool = False
+    acknowledged: bool = False
+
+
+class EvidenceCommit(BaseModel):
+    """A normalized receipt. ``authentication`` deliberately cannot be
+    ``attested``: assurance is calculated server-side from verified provenance."""
+
+    model_config = {"extra": "forbid"}
+
+    provider: str = Field(min_length=1, max_length=120)
+    external_ref: str = Field(min_length=1, max_length=200)
+    authorization_id: str | None = Field(default=None, max_length=80)
+    observed_at: AwareDatetime | None = None
+    declared_scope: list[str] = Field(default_factory=list, max_length=1000)
+    authentication: Literal["unverified", "failed", "not_applicable"] = "unverified"
+    privilege: Literal["sufficient", "limited", "unknown"] = "unknown"
+    coverage: dict[str, str] = Field(default_factory=dict)
+    artifact: EvidenceArtifactIn
+    observations: list[EvidenceObservationIn] = Field(default_factory=list, max_length=5000)
+    evaluations: list[EvidenceEvaluationIn] = Field(default_factory=list, max_length=5000)
+    attestation: EvidenceAttestation | None = None
+    cancellation: EvidenceCancellation | None = None
+
+
+class IssueUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    status: Literal["open", "triaged", "assigned", "accepted_risk", "mitigated",
+                    "verified_fixed", "false_positive"] | None = None
+    owner: str | None = Field(default=None, max_length=120)
+    due_date: str | None = Field(default=None, max_length=40)
+
+
+class ReportSnapshotCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    audience: Literal["executive", "technical", "compliance", "remediation"] = "technical"
+    filters: dict[str, Any] = Field(default_factory=dict)
+
+
+class FindingReview(BaseModel):
+    """Append-only review decision on a finding (prompt 01 section 4)."""
+
+    model_config = {"extra": "forbid"}
+
+    decision: Literal["pass", "fail", "unknown", "excluded", "disputed", "manual",
+                      "open", "triaged", "assigned", "accepted_risk", "mitigated",
+                      "verified_fixed", "false_positive"] = "manual"
+    rationale: str = Field(default="", max_length=4000)
+    actor: str = Field(default="operator", max_length=120)
+    expected_status: str | None = Field(default=None, max_length=40)
+    expires_at: AwareDatetime | None = None
+
+
+class ContentRegistration(BaseModel):
+    """Authorised benchmark content revision (prompt 01 §5)."""
+
+    model_config = {"extra": "forbid"}
+
+    platform: Literal["linux", "windows", "cloud"]
+    product: str = Field(min_length=1, max_length=120)
+    benchmark: str = Field(min_length=1, max_length=160)
+    revision: str = Field(min_length=1, max_length=40)
+    edition: str = Field(default="", max_length=120)
+    release: str = Field(default="", max_length=60)
+    profile: str = Field(default="", max_length=120)
+    title: str = Field(default="", max_length=200)
+    checksum: str = Field(default="", max_length=64)
+    license_status: Literal["permitted", "restricted", "unknown"] = "unknown"
+    source_url: str = Field(default="", max_length=500)
+    reviewer: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=2000)
+
+
+class ContentReview(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    reviewer: str = Field(min_length=1, max_length=120)
+    approve: bool = True
+    notes: str = Field(default="", max_length=2000)

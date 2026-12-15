@@ -384,7 +384,10 @@ def test_asset_ingest_is_idempotent_and_links_findings():
     first_seen = web["first_seen"]
     assert assets.ingest_scan_assets("prj_infra_assets", "scn_infra_assets",
                                      shared, summaries) == 2
-    assert db.query_one("SELECT COUNT(*) AS n FROM assets")["n"] == 2
+    # Project-scoped: the test database is shared for the whole session, so a
+    # global count would depend on other test modules' fixtures.
+    assert db.query_one("SELECT COUNT(*) AS n FROM assets WHERE project_id = ?",
+                        ("prj_infra_assets",))["n"] == 2
     assert db.query_one("SELECT COUNT(*) AS n FROM asset_services")["n"] == 3
     again = db.query_one("SELECT * FROM assets WHERE id = ?", (web["id"],))
     assert again["owner"] == "alice"

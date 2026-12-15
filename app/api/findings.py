@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Response
 
 from .. import config, db
-from ..models import FindingUpdate
+from ..models import FindingReview, FindingUpdate
 from ..core.scanning import serialize_finding
 
 router = APIRouter(tags=["findings"])
@@ -447,3 +447,91 @@ def update_finding(finding_id: str, payload: FindingUpdate):
         updated = conn.execute("SELECT * FROM findings WHERE id = ?",
                                (finding_id,)).fetchone()
     return serialize_finding(dict(updated))
+
+
+# ---------------------------------------------------------------- evidence view
+
+def _linked_observations(finding: dict) -> list[dict]:
+    """Observations that support a finding, matched on asset and control id."""
+    project_id = finding.get("project_id") or ""
+    control = (finding.get("template_id") or "").strip()
+    asset_id = (finding.get("asset_id") or "").strip()
+    rows: list[dict] = []
+    if asset_id:
+        rows = db.query(
+            "SELECT * FROM observations WHERE asset_id = ? ORDER BY observed_at DESC LIMIT 200",
+            (asset_id,))
+    if not rows and control:
+        rows = db.query(
+            """SELECT o.* FROM observations o
+               JOIN artifacts a ON a.id = o.artifact_id
+               JOIN assessments s ON s.id = a.assessment_id
+               WHERE s.project_id = ? AND o.component = ?
+               ORDER BY o.observed_at DESC LIMIT 200""", (project_id, control))
+    return rows
+
+
+@router.get("/findings/{finding_id}/evidence")
+def finding_evidence(finding_id: str):
+    finding = db.query_one("SELECT * FROM findings WHERE id = ?", (finding_id,))
+    if not finding:
+        raise HTTPException(404, "finding not found")
+    observations = _linked_observations(finding)
+    evaluation_rows = []
+    if observations:
+        ids = [row["id"] for row in observations]
+        marks = ",".join("?" for _ in ids)
+        evaluation_rows = db.query(
+            f"SELECT * FROM evaluations WHERE observation_id IN ({marks}) "
+            f"ORDER BY decided_at DESC, rowid DESC", ids)
+    issue = None
+    if finding.get("project_id"):
+        from ..core import evidence as evidence_module
+
+        key = evidence_module.canonical_issue_key(
+            finding.get("host") or finding.get("target") or "",
+            finding.get("template_id") or (finding.get("tool") or ""),
+            "")
+        issue = db.query_one("SELECT * FROM issues WHERE project_id = ? AND canonical_key = ?",
+                             (finding["project_id"], key))
+    reviews = db.query("SELECT * FROM finding_reviews WHERE finding_id = ? "
+                       "ORDER BY created_at DESC, rowid DESC", (finding_id,))
+    return {
+        "finding": serialize_finding(finding),
+        "observations": observations,
+        "evaluations": evaluation_rows,
+        "issue": issue,
+        "reviews": reviews,
+        "evidence_state": ("linked" if observations else "no_linked_observation"),
+    }
+
+
+@router.post("/findings/{finding_id}/reviews", status_code=201)
+def review_finding(finding_id: str, payload: FindingReview):
+    finding = db.query_one("SELECT * FROM findings WHERE id = ?", (finding_id,))
+    if not finding:
+        raise HTTPException(404, "finding not found")
+
+    current = db.normalize_status(finding.get("status"))
+    if payload.expected_status and payload.expected_status != current:
+        raise HTTPException(409, f"finding changed: expected status "
+                                 f"{payload.expected_status!r}, current {current!r}")
+
+    status_after = current
+    if payload.decision in db.LIFECYCLE_STATUSES:
+        status_after = payload.decision
+        db.update("findings", finding_id, {"status": status_after})
+
+    record = {
+        "id": db.uid("frv_"), "finding_id": finding_id, "actor": payload.actor[:120],
+        "decision": payload.decision, "rationale": payload.rationale[:4000],
+        "status_before": current, "status_after": status_after, "created_at": db.now(),
+        "expires_at": payload.expires_at.isoformat(timespec="seconds")
+        if payload.expires_at else "",
+    }
+    db.insert("finding_reviews", record)
+    db.audit("finding.reviewed",
+             f"{finding_id} {payload.decision} by {payload.actor} "
+             f"({current} -> {status_after})",
+             project_id=finding.get("project_id"))
+    return record

@@ -31,6 +31,13 @@ TOOL_ORDER = {
 }
 
 
+# Tools that consume a decrypted project credential at run time. The pipeline
+# injects it once and the adapter decides whether the type fits (SSH key vs AWS
+# access key); a mismatch fails the step, never the scan.
+CREDENTIALED_TOOLS = frozenset({"ssh_inventory", "linux_audit", "windows_audit",
+                                "aws_audit", "zap", "nuclei"})
+
+
 class StepLogger:
     def __init__(self, path: Path):
         self.path = path
@@ -516,21 +523,30 @@ def execute_scan(scan_id: str) -> None:
 
     # Credentialed SSH: decrypt only for in-process tool injection. The secret
     # stays in `options["_credential"]` (never persisted, logged or returned).
-    credential_id = str(options.get("credential_id") or "").strip()
+    bound_ids = [str(item).strip() for item in (options.get("credential_ids") or [])
+                 if str(item).strip()]
+    single = str(options.get("credential_id") or "").strip()
+    if single and single not in bound_ids:
+        bound_ids.insert(0, single)
+    credential_id = single or (bound_ids[0] if bound_ids else "")
     credential_error = ""
-    if credential_id and "ssh_inventory" in tools:
+    if bound_ids and CREDENTIALED_TOOLS & set(tools):
         try:
             from .credentials import get_scan_credential
 
-            options["_credential"] = get_scan_credential(scan["project_id"], credential_id)
+            resolved = [get_scan_credential(scan["project_id"], cid) for cid in bound_ids]
+            options["_credentials"] = resolved
+            options["_credential"] = resolved[0] if resolved else None
             options["credential_id"] = credential_id
-            db.audit("scan.credential_bound", f"credential_id={credential_id}",
+            db.audit("scan.credential_bound",
+                     f"credential_ids={','.join(bound_ids)}",
                      scan_id=scan_id, project_id=scan["project_id"])
         except Exception as exc:  # CredentialError or storage failure
             options.pop("_credential", None)
+            options.pop("_credentials", None)
             credential_error = f"{type(exc).__name__}: {exc}"[:300]
             db.audit("scan.credential_failed",
-                     f"credential_id={credential_id} error={credential_error[:200]}",
+                     f"credential_ids={','.join(bound_ids)} error={credential_error[:200]}",
                      scan_id=scan_id, project_id=scan["project_id"])
 
     tools_run = 0
@@ -641,7 +657,7 @@ def execute_scan(scan_id: str) -> None:
                 finish_step(step, "skipped", error="adapter not found", log=tool_log)
                 tools_skipped += 1
                 continue
-            if step["tool"] == "ssh_inventory" and credential_id and "_credential" not in options:
+            if step["tool"] in CREDENTIALED_TOOLS and bound_ids and not options.get("_credentials"):
                 tool_log.write(f"credential unavailable: {credential_error}")
                 finish_step(step, "skipped",
                             error=f"credential unavailable: {credential_error}"[:500],
@@ -662,8 +678,9 @@ def execute_scan(scan_id: str) -> None:
                                                  "output_file": str(tool_log.path)})
             tool_log.write(f"tool={tool.name} backend={detail} targets={len(targets)}")
             merged_options = {**tool.default_options, **options}
-            if step["tool"] != "ssh_inventory":
+            if step["tool"] not in CREDENTIALED_TOOLS:
                 merged_options.pop("_credential", None)
+                merged_options.pop("_credentials", None)
             if step["tool"] != "hydra":
                 merged_options.pop("hydra_passwords", None)
                 merged_options.pop("hydra_users", None)

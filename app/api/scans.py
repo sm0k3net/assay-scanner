@@ -136,14 +136,23 @@ def get_log(scan_id: str, step_id: str):
                         (step_id, scan_id))
     if not step:
         raise HTTPException(404, "step not found")
-    path = Path(step.get("output_file") or "")
-    if not path.exists():
+    # The path comes from the database, so treat it as untrusted: logs may only
+    # be read from this instance's scan directory (resolve() also refuses a
+    # symlink that escapes it), and only regular files are opened.
+    base = config.SCANS_DIR.resolve()
+    try:
+        resolved = Path(step.get("output_file") or "").resolve()
+    except OSError:
+        raise HTTPException(404, "log not available") from None
+    if resolved != base and base not in resolved.parents:
+        raise HTTPException(404, "log not available")
+    if not resolved.is_file():
         return {"content": [], "truncated": False, "step": step["key"]}
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
+        with resolved.open("r", encoding="utf-8", errors="replace") as handle:
             lines = handle.readlines()
-    except OSError as exc:
-        raise HTTPException(500, f"cannot read log: {exc}") from exc
+    except OSError:
+        raise HTTPException(500, "log cannot be read") from None
     limit = 800
     truncated = len(lines) > limit
     return {"content": [line.rstrip("\n") for line in lines[-limit:]],

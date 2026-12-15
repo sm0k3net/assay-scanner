@@ -383,6 +383,12 @@ class SchedulerThread(threading.Thread):
             except Exception:  # pragma: no cover - defensive
                 print("[assay] scheduler tick failed")
                 traceback.print_exc()
+            try:
+                from . import evidence as evidence_module
+
+                evidence_module.expire_reviews()
+            except Exception:  # pragma: no cover - expiry must not stop schedules
+                print("[assay] review expiry tick failed")
 
 
 def start_scheduler() -> bool:
