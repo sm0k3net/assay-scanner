@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from .. import config, db
+from .finding_content import finding_references
 from ..models import ScanCreate
 from .targets import parse_target
 
@@ -728,7 +729,7 @@ def serialize_finding(row: dict) -> dict:
         "cve": row.get("cve") or "", "cwe": row.get("cwe") or "",
         "owasp": row.get("owasp") or "", "description": row.get("description") or "",
         "evidence": row.get("evidence") or "", "remediation": row.get("remediation") or "",
-        "refs": db.loads(row.get("refs"), []),
+        "refs": finding_references(row, db.loads(row.get("refs"), [])),
         "status": db.normalize_status(row.get("status")),
         "fingerprint": row.get("fingerprint") or "",
         "confidence": row.get("confidence") or "likely",

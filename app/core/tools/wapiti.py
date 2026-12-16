@@ -45,13 +45,6 @@ def _refs(classification: dict) -> list[str]:
         text = str(value or "").strip()
         if text.startswith(("http://", "https://")) and text not in refs:
             refs.append(text)
-    for wstg in classification.get("wstg") or []:
-        if wstg:
-            url = ("https://owasp.org/www-project-web-security-testing-guide/latest/"
-                   "4-Web_Application_Security_Testing/")
-            if url not in refs:
-                refs.append(url)
-            break
     return refs[:8]
 
 

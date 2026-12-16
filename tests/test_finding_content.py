@@ -76,3 +76,27 @@ def test_informational_confidence_caveat():
     out = enrich_finding(base(name="Retrieved access-control-allow-origin header: *",
                               cve="", cvss=None, tool="nikto", confidence="informational"))
     assert "observation, not a confirmed vulnerability" in out["description"]
+
+
+def test_references_for_historical_cloud_and_network_rows():
+    from app.core.finding_content import finding_references
+    from app.core.scanning import serialize_finding
+    import json
+
+    old = "https://owasp.org/www-project-web-security-testing-guide/"
+    row = dict(id="f", scan_id="s", project_id="p", severity="high", name="[GD-1] GuardDuty",
+               tool="aws_audit", refs=json.dumps([old]), template_id="GD-1")
+    expected = ["https://docs.aws.amazon.com/securityhub/latest/userguide/guardduty-controls.html"]
+    assert serialize_finding(row)["refs"] == expected
+    assert enrich_finding({**row, "refs": [old]})["refs"] == expected
+    assert finding_references({"tool": "nmap"}, [old]) == []
+    assert finding_references({"tool": "azure_audit"}, [old, "https://learn.microsoft.com/azure/"]) == [
+        "https://learn.microsoft.com/azure/"]
+
+
+def test_reference_specificity_and_deduplication():
+    advisory = "https://vendor.example/advisory"
+    out = enrich_finding(dict(tool="zap", name="Cookie scope", refs=[advisory, advisory], cwe="CWE-614"))
+    assert out["refs"] == [advisory, "https://cwe.mitre.org/data/definitions/614.html"]
+    assert "browser security headers" not in out["description"]
+    assert not enrich_finding(dict(tool="ssh_inventory", name="Backup policy missing"))["refs"]

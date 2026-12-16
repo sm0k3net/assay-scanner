@@ -333,6 +333,7 @@ def _seed() -> None:
                 "affected service."
             ),
             "refs": db.dumps([
+                "https://owasp.org/www-project-web-security-testing-guide/",
                 f"https://example.test/advisory/{idx}",
                 f"https://cwe.mitre.org/data/definitions/{20 + idx}.html",
             ]),
@@ -466,7 +467,7 @@ def _seed() -> None:
         "status": "completed", "started_at": "2026-11-06T09:00:30+00:00",
         "finished_at": "2026-11-06T09:01:30+00:00", "exit_code": 0,
         "command": "nmap -sV 203.0.113.0/28", "output_file": "",
-        "summary": db.dumps({"hosts": 2}), "findings_count": 0, "error": "", "ord": 0,
+        "summary": db.dumps({"hosts": 2, "ports": 7, "assets": [{"host": "test.invalid", "services": 3}]}), "findings_count": 0, "error": "", "ord": 0,
     })
     db.insert("scan_steps", {
         "id": "stp_partial_02", "scan_id": PARTIAL_SCAN, "key": "nuclei",
@@ -626,6 +627,8 @@ def test_csv_report(generated):
     text = raw.decode("utf-8-sig")
     rows = list(csv.reader(io.StringIO(text, newline="")))
     header = rows[0]
+    assert "https://owasp.org/www-project-web-security-testing-guide/" not in text
+    assert "https://example.test/advisory/" in text
     assert header == reports.CSV_COLUMNS
     assert header[1:3] == ["severity", "confidence"], (
         "confidence must be the column immediately after severity")
@@ -748,9 +751,11 @@ def test_informational_only_report(seeded):
 
 
 def test_partial_scan_report(seeded):
+    assert Path(reports.generate_report(PARTIAL_SCAN, "csv")["path"]).is_file()
     out = reports.generate_report(PARTIAL_SCAN, "html")
     html = Path(out["path"]).read_text(encoding="utf-8")
     assert "partial coverage" in html
+    assert "7 ports" in html
     assert "Scan did not complete" in html
     assert "Failed tool runs" in html
     assert "Timed-out or partially failing checks" in html

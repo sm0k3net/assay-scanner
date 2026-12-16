@@ -111,7 +111,6 @@ class ParamFuzzTool(BaseTool):
                         remediation=("Validate and encode input for the correct context; use "
                                      "parameterised queries for SQL, canonicalise file paths and "
                                      "restrict redirect destinations."),
-                        refs=["https://owasp.org/www-project-web-security-testing-guide/"],
                         fingerprint=f"param:{kind}:{url}:{name}",
                         confidence="confirmed" if kind == "LFI" else "likely",
                     ))

@@ -47,6 +47,54 @@ def _add_refs(refs: list[str], *extra: str | None) -> list[str]:
     return out[:MAX_REFS]
 
 
+_AWS_SERVICES = {
+    "GD": "guardduty", "CT": "cloudtrail", "CFG": "config", "EC2": "ec2",
+    "NET": "ec2", "VPC": "ec2", "EBS": "ec2", "IAM": "iam", "KMS": "kms",
+    "MAC": "macie", "RDS": "rds", "S3": "s3", "LAM": "lambda",
+}
+_AWS_GUIDES = {
+    "AA": "https://docs.aws.amazon.com/IAM/latest/UserGuide/what-is-access-analyzer.html",
+    "SH": "https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-settingup.html",
+    "LOG": "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutRetentionPolicy.html",
+}
+_GENERIC = {"https://owasp.org/www-project-web-security-testing-guide",
+            "https://owasp.org/www-project-web-security-testing-guide/latest/4-web_application_security_testing",
+            "https://owasp.org/www-project-top-ten", "https://www.cve.org"}
+_TLS_GUIDE = "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
+
+
+def finding_references(finding: dict, refs: list) -> list[str]:
+    """Resolve references on write and read so historical findings benefit too."""
+    tool = finding.get("tool")
+    links = []
+    for link in refs if isinstance(refs, list) else []:
+        if not isinstance(link, str):
+            continue
+        link = link.strip()
+        root = link.rstrip("/").lower()
+        if root in _GENERIC or not link.startswith(("https://", "http://")):
+            continue
+        if root == "https://owasp.org/www-project-transport-layer-protection":
+            link = _TLS_GUIDE
+        if tool in {"aws_audit", "azure_audit"} and "owasp.org/" in root:
+            continue
+        links.append(link)
+    if tool == "aws_audit":
+        rule = finding.get("template_id") or finding.get("name") or ""
+        key = rule.lstrip("[").split("-", 1)[0].upper()
+        if key in _AWS_SERVICES:
+            links.insert(0, f"https://docs.aws.amazon.com/securityhub/latest/userguide/{_AWS_SERVICES[key]}-controls.html")
+        elif key in _AWS_GUIDES:
+            links.insert(0, _AWS_GUIDES[key])
+    cve = _cve(finding)
+    if _CVE_RE.fullmatch(cve):
+        links.insert(0, f"https://nvd.nist.gov/vuln/detail/{cve}")
+    cwe = re.fullmatch(r"CWE-([1-9][0-9]{0,5})", str(finding.get("cwe") or ""), re.I)
+    if cwe:
+        links.append(f"https://cwe.mitre.org/data/definitions/{cwe[1]}.html")
+    return _add_refs(links)
+
+
 def _cve(finding: dict) -> str:
     return str(finding.get("cve") or "").strip().upper()
 
@@ -115,8 +163,6 @@ def _cve_block(finding: dict, description: str, remediation: str) -> tuple[str, 
         refs.append(f"https://osv.dev/list?q={cve}")
     if kev:
         refs.append("https://www.cisa.gov/known-exploited-vulnerabilities-catalog")
-    if fixed:
-        refs.append("https://www.cve.org/")
     return description, remediation, refs
 
 
@@ -141,7 +187,6 @@ def _eol_block(finding: dict, description: str, remediation: str) -> tuple[str, 
                           "time-bound risk acceptance if migration cannot be completed immediately.")
     return description, remediation, [
         "https://endoflife.date/",
-        "https://owasp.org/www-project-top-ten/",
     ]
 
 
@@ -224,13 +269,13 @@ def _web_block(finding: dict, description: str, remediation: str, kind: str) -> 
         remediation = _append(remediation, "Steps",
                               "Disable TLS 1.0/1.1 and weak ciphers, use a valid certificate chain, enable HSTS, "
                               "renew certificates before expiry and monitor configuration drift.")
-        refs = ["https://owasp.org/www-project-transport-layer-protection/"]
+        refs = [_TLS_GUIDE]
     else:
         description = _append(description, "Impact",
                               "The finding weakens the application's security posture and should be validated in context.")
         remediation = _append(remediation, "Steps",
                               "Apply the vendor/tool recommendation, add a regression test and re-scan the endpoint.")
-        refs = ["https://owasp.org/www-project-web-security-testing-guide/"]
+        refs = []
     description = _append(description, "How to verify",
                           "Reproduce the observation against the affected endpoint, capture the request/response "
                           "evidence, and confirm the fix with the same test after remediation.")
@@ -241,6 +286,7 @@ def enrich_finding(finding: dict) -> dict:
     """Return an enriched copy of one finding; safe to apply repeatedly."""
     out = dict(finding or {})
     if out.get("tool") in {"aws_audit", "azure_audit"}:
+        out["refs"] = finding_references(out, out.get("refs"))
         return out
     original_desc = _text(out.get("description"), MAX_DESCRIPTION)
     original_rem = _text(out.get("remediation"), MAX_REMEDIATION)
@@ -248,7 +294,7 @@ def enrich_finding(finding: dict) -> dict:
     refs = list(out.get("refs") or []) if isinstance(out.get("refs"), list) else []
     name = str(out.get("name") or "")
     cve = _cve(out)
-    low_name = name.lower()
+    web = out.get("tool") in {"ffuf", "zap", "nikto", "sqlmap", "wapiti", "param_fuzz", "whatweb"} or str(out.get("target") or "").startswith(("http://", "https://"))
     if _EOL_RE.search(name) or int(out.get("eol") or 0):
         description, remediation, extra = _eol_block(out, description, remediation)
     elif cve or _PATCH_RE.search(name) or str(out.get("patch_status") or ""):
@@ -257,11 +303,11 @@ def enrich_finding(finding: dict) -> dict:
         description, remediation, extra = _web_block(out, description, remediation, "sqli")
     elif _XSS_RE.search(name):
         description, remediation, extra = _web_block(out, description, remediation, "xss")
-    elif _EXPOSED_RE.search(name) or str(out.get("tool") or "") == "ffuf":
+    elif web and _EXPOSED_RE.search(name):
         description, remediation, extra = _exposed_block(out, description, remediation)
     elif _TLS_RE.search(name):
         description, remediation, extra = _web_block(out, description, remediation, "tls")
-    elif _HEADER_RE.search(name) or str(out.get("tool") or "") == "zap":
+    elif web and _HEADER_RE.search(name):
         description, remediation, extra = _web_block(out, description, remediation, "headers")
     else:
         description = _append(description, "Why it matters",
@@ -269,11 +315,9 @@ def enrich_finding(finding: dict) -> dict:
                               "context and apply the recommended hardening or remediation.")
         remediation = _append(remediation, "Steps",
                               "Apply the vendor/tool recommendation, add a regression test and re-scan the asset.")
-        extra = ["https://owasp.org/www-project-web-security-testing-guide/"]
+        extra = []
     description = _append(description, "Confidence",
                           _confidence_caveat(out))
-    if cve:
-        extra = [*extra, f"https://nvd.nist.gov/vuln/detail/{cve}"]
     if out.get("kev"):
         extra.append("https://www.cisa.gov/known-exploited-vulnerabilities-catalog")
     evidence = str(out.get("evidence") or "").strip()
@@ -290,7 +334,7 @@ def enrich_finding(finding: dict) -> dict:
         out["evidence"] = evidence[:8000]
     out["description"] = _text(description, MAX_DESCRIPTION)
     out["remediation"] = _text(remediation, MAX_REMEDIATION)
-    out["refs"] = _add_refs(refs, *extra)
+    out["refs"] = finding_references(out, [*refs, *extra])
     return out
 
 

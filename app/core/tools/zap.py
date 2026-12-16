@@ -93,7 +93,6 @@ def _parse_report(xml_text: str, ctx: ToolContext, mapped_url: str,
         reference = text_of("reference")
         confidence = text_of("confidencedesc") or text_of("confidence")
         cweid = text_of("cweid")
-        wascid = text_of("wascid")
 
         instances: list[dict[str, str]] = []
         for inst in item.findall("instances/instance"):
@@ -120,8 +119,6 @@ def _parse_report(xml_text: str, ctx: ToolContext, mapped_url: str,
             link = f"https://cwe.mitre.org/data/definitions/{cweid}.html"
             if link not in refs:
                 refs.append(link)
-        if wascid and wascid not in {"0", "-1"}:
-            refs.append(f"https://owasp.org/www-project-web-security-testing-guide/")
 
         cves = [c.upper() for c in _CVE_RE.findall(f"{alert} {desc} {reference}")]
         # Concrete instances/evidence confirm the alert; header-only and
@@ -188,6 +185,20 @@ class ZapTool(BaseTool):
         "timeout": DEFAULT_TIMEOUT,
         "script": "",
     }
+
+    def as_catalog(self, executor) -> dict:
+        row = super().as_catalog(executor)
+        backend = executor.backend_for(self.binary)
+        baseline = bool(backend and backend.available("zap-baseline.py"))
+        row["baseline_available"] = baseline
+        row["baseline_note"] = (
+            "Baseline script available on the selected executor." if baseline else
+            "Baseline unavailable. The selected executor lacks zap-baseline.py or ZAP itself. "
+            "Installing the ZAP application alone does not guarantee baseline support."
+        )
+        if not baseline and not (backend and backend.available("zap-full-scan.py")):
+            row.update(available=False, backend=row["baseline_note"])
+        return row
 
     # ---------------------------------------------------------------------- run
     def run(self, ctx: ToolContext) -> ToolOutcome:

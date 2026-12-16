@@ -28,6 +28,16 @@ function dateFrom(days) {
   return d.toISOString().slice(0, 10);
 }
 
+function scanFindings(counts) {
+  const present = SEVERITIES.filter(key => Number(counts[key]) > 0);
+  const total = present.reduce((sum, key) => sum + Number(counts[key]), 0);
+  if (!total) return '<span class="muted">0 findings</span>';
+  return `<div class="scan-breakdown">
+    <strong>${fmtNumber(total)} ${total === 1 ? "finding" : "findings"}</strong>
+    <div>${present.map(key => `<span><b>${fmtNumber(counts[key])}</b> ${key}</span>`).join("")}</div>
+  </div>`;
+}
+
 function scanRow(scan) {
   const sev = scan.severity || {};
   const running = scan.status === "running";
@@ -48,7 +58,7 @@ function scanRow(scan) {
       ${scan.status === "pending_approval" ? `<a class="btn btn-ghost btn-sm" href="#/scans/${esc(scan.id)}">Review request</a>` : statusBadge(scan.status)}
       ${running ? `<div class="mt-4" style="min-width:110px">${progressRow(scan.progress, scan.status)}</div>` : ""}
     </td>
-    <td data-label="Findings">${severityMini(sev)}</td>
+    <td data-label="Findings">${scanFindings(sev)}</td>
     <td data-label="Started" class="nowrap muted">${timeAgo(scan.started_at || scan.created_at)}</td>
     <td data-label="Duration" class="nowrap muted">${scan.finished_at ? fmtDuration(scan.started_at, scan.finished_at) : running ? "running" : "—"}</td>
     <td data-label="" class="stack-actions">

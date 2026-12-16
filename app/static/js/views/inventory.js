@@ -26,10 +26,22 @@ export function mountInventory(el, asset, signal) {
   const size = 25;
   let offset = 0, sequence = 0;
   el.innerHTML = `<div class="card mb-16" style="padding:18px">
-    <div class="row wrap" style="gap:10px"><strong>Software &amp; configuration</strong>
-    <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option><option value="xccdf">XCCDF audit</option><option value="oval">OVAL compliance</option></select>
-    <label class="btn btn-ghost btn-sm">Import JSON, XCCDF, OVAL or ARF<input class="sr-only" type="file" accept=".json,.xml,application/json,application/xml"></label>
+    <h2 class="card-title">Software &amp; configuration</h2>
+    <p class="card-sub">Review installed packages, support dates and policy checks for <strong>${esc(asset.host)}</strong>. Each source shows its latest snapshot.</p>
+    <div class="inventory-actions">
+    <label>Evidence source
+    <select class="select" aria-label="Inventory source"><option value="management">Management export</option><option value="ssh">SSH inventory</option><option value="xccdf">XCCDF audit</option><option value="oval">OVAL compliance</option></select></label>
+    <label class="btn btn-primary btn-sm" data-import>Import evidence<input class="sr-only" type="file" accept=".json,.xml,application/json,application/xml"></label>
     <a hidden class="btn btn-subtle btn-sm" download>Download review</a></div>
+    <div class="inventory-guide">
+      <strong data-guide-title></strong><p data-guide></p>
+      <details><summary>How to review the results</summary>
+        <p>Start with failed configuration checks and packages past support. Confirm advisory matches against vendor guidance. Unknown results need more evidence.</p>
+        <p>Package changes require two complete snapshots from the same source and platform. Download review includes the full snapshot, even when filters are active.</p>
+        <p>Remove secrets and personal data before importing. Files must be 4 MiB or smaller. Importing evidence does not start a scan.</p>
+        <a href="https://github.com/sm0k3net/assay-scanner/blob/main/docs/INVENTORY.md" target="_blank" rel="noopener">Import guide and sample JSON ↗</a>
+      </details>
+    </div>
     <p role="alert"></p><div data-receipt role="status"></div><div aria-live="polite"></div>
     <form class="row wrap" style="gap:8px;margin:12px 0">
       <input class="input" type="search" aria-label="Search packages" placeholder="Package, version or advisory" maxlength="200">
@@ -40,6 +52,16 @@ export function mountInventory(el, asset, signal) {
   const source = find("select"), view = find("form select"), search = find("[type=search]");
   const info = find("[aria-live]"), list = find("[data-list]"), error = find("[role=alert]");
   async function load(start=0) {
+    const [title, hint] = {
+      management: ["Import a management export", "Use a normalized Windows or Linux JSON export. Match the host above and include the observation time and package versions."],
+      ssh: ["Review Linux package evidence", "This view reads partial observations from completed SSH inventory runs. Check the asset and scan history if evidence is missing."],
+      xccdf: ["Review benchmark checks", "Import an XCCDF 1.2 result or an ARF file for this host. Use the benchmark summary to compare expected and observed settings."],
+      oval: ["Review compliance definitions", "Import OVAL 5 compliance results in XML or ARF. A matching project profile is required to interpret the definitions."]
+    }[source.value];
+    find("[data-guide-title]").textContent = title;
+    find("[data-guide]").textContent = hint;
+    find("[data-import]").hidden = source.value === "ssh";
+    find("[type=file]").accept = source.value === "management" ? ".json,application/json" : ".xml,application/xml";
     const token = ++sequence;
     offset = start;
     error.textContent = "";
@@ -50,10 +72,9 @@ export function mountInventory(el, asset, signal) {
       const params = new URLSearchParams({source:source.value, view:view.value, q:search.value, offset, limit:size});
       const {snapshot:s, items, total} = await request(path+"?"+params, {signal});
       if (signal.aborted || token !== sequence) return;
-      find("form").style.display = s ? "" : "none";
+      find("form").style.display = s && !["oval", "xccdf"].includes(s.source) ? "" : "none";
       if (!s) {
-        info.textContent = source.value === "oval" ? "Import OVAL 5 results with compliance definitions and one matching project profile." : source.value === "xccdf" ? "Import one XCCDF 1.2 result directly or in ARF. A combined ARF imports both result types together." : source.value === "ssh" ? "No SSH package observations for this asset." :
-          "Import a normalized Linux or Windows management export for " + asset.host + ". Exclude credentials and secrets.";
+        info.textContent = "No " + source.selectedOptions[0].textContent.toLowerCase() + " evidence yet for " + asset.host + ".";
         return;
       }
       find("a").hidden = false;

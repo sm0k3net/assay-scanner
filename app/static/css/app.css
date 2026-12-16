@@ -2626,3 +2626,18 @@ html[data-motion=reduced] *,html[data-motion=reduced] *::before,html[data-motion
   #f-datatable button.expander::after { content:"Details"; font-weight:600; }
   #f-datatable button.expander.open::after { content:"Hide details"; }
 }
+
+/* Scan list and asset evidence */
+.scan-breakdown { display:grid; gap:4px; font-variant-numeric:tabular-nums; white-space:normal; }
+.scan-breakdown strong { color:var(--text); font-weight:650; }
+.scan-breakdown > div { display:flex; flex-wrap:wrap; gap:3px 9px; font-size:11px; color:var(--text-2); max-width:285px; }
+.scan-breakdown span { white-space:nowrap; }
+.scan-breakdown b { font-weight:600; }
+.inventory-actions { display:flex; gap:10px; align-items:end; flex-wrap:wrap; margin:16px 0; }
+.inventory-actions > label:first-child { display:grid; gap:5px; min-width:min(220px,100%); font-weight:600; font-size:12px; }
+.inventory-actions [hidden] { display:none; }
+.inventory-actions :focus-within { outline:2px solid var(--primary); outline-offset:2px; }
+.inventory-guide { background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.55; color:var(--text-2); }
+.inventory-guide summary { cursor:pointer; color:var(--primary); font-weight:600; }
+.inventory-guide p { margin:5px 0 10px; max-width:90ch; }
+.inventory-guide ~ [aria-live] { margin:12px 0; font-size:13px; }

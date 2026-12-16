@@ -1044,3 +1044,15 @@ def test_zap_preserves_instance_identity(tmp_path):
     xml = f"<report><alertitem><pluginid>1</pluginid><instances>{instances}</instances></alertitem></report>"
     rows = _parse_report(xml, ctx, url, url)
     assert len({r["fingerprint"] for r in rows}) == 3
+
+
+def test_zap_catalog_checks_baseline_on_selected_backend():
+    executor = FakeExecutor()
+    executor.backend.available = lambda name: name == "zaproxy"
+    row = ZapTool().as_catalog(executor)
+    assert not row["available"] and not row["baseline_available"]
+    assert "zap-baseline.py" in row["baseline_note"]
+    executor.backend.available = lambda name: name == "zap-baseline.py"
+    row = ZapTool().as_catalog(executor)
+    assert row["available"] and row["baseline_available"]
+    assert not executor.calls

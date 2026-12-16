@@ -39,6 +39,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .. import config, db
+from .finding_content import finding_references
 
 # --------------------------------------------------------------------------- constants
 
@@ -654,7 +655,7 @@ def _build_view(scan: dict, project: dict, targets: list[dict], steps: list[dict
         refs = db.loads(raw_refs, None) if isinstance(raw_refs, str) else raw_refs
         if refs is None:
             refs = [raw_refs] if raw_refs else []
-        refs = _join_refs(refs)
+        refs = finding_references(f, _join_refs(refs))
         host = (f.get("host") or f.get("target") or "").strip()
         target = (f.get("target") or host).strip()
         port = f.get("port")
@@ -1263,11 +1264,11 @@ def _merge_telemetry(telemetry: dict[str, dict], host: str, summary: dict) -> No
         for field in ("os_family", "os_name", "os_version", "os_accuracy", "ip", "hostname"):
             if entry.get(field) and not bucket["os"].get(field):
                 bucket["os"][field] = entry[field]
-        for svc in entry.get("services") or []:
+        for svc in _as_list(entry.get("services")):
             if isinstance(svc, dict):
                 bucket["services"].append(svc)
     # nmap adapter shape: summary["ports"] is a flat service list.
-    for svc in summary.get("ports") or []:
+    for svc in _as_list(summary.get("ports")):
         if not isinstance(svc, dict):
             continue
         key = _host_key(svc.get("host"))
@@ -1677,6 +1678,7 @@ def _coverage_detail(summary: dict) -> str:
         if isinstance(value, (int, float)) and value:
             parts.append(f"{int(value)} {label}")
 
+    _num("ports", "ports")
     _num("hosts", "hosts")
     _num("targets", "targets")
     _num("urls", "URLs")

@@ -172,12 +172,16 @@ function toolByPhase(phase) {
     && allowed.has(tool.name));
 }
 
+function availableByDefault(tool) {
+  return tool.available !== false && tool.baseline_available !== false;
+}
+
 function defaultToolsForType() {
   const allowed = typeToolNames();
   const wanted = state.scanType === "vulnerability"
     ? (PROFILES[state.profile]?.tools || [])
     : [...allowed];
-  return state.catalog.filter((tool) => tool.available !== false && allowed.has(tool.name)
+  return state.catalog.filter((tool) => availableByDefault(tool) && allowed.has(tool.name)
     && (state.scanType !== "vulnerability" || wanted.includes(tool.name)))
     .map((tool) => tool.name);
 }
@@ -348,6 +352,7 @@ function toolRow(tool) {
           ${tool.intrusive ? `<span class="intrusive-note">${icon("alert")}Intrusive</span>` : ""}
         </div>
         <div class="tool-desc" title="${esc(tool.description || "")}">${esc(tool.description || "No description available.")}</div>
+        ${tool.baseline_note && !tool.baseline_available ? `<p class="hint">${esc(tool.baseline_note)}</p>` : ""}
       </div>
     </div>
   </div>`;
@@ -471,7 +476,7 @@ function stepConfigure() {
               ${baselineOnly ? "" : `<option value="baseline+active" ${options.zap_mode === "baseline+active" ? "selected" : ""}>Baseline + active — authorized targets only</option>
               <option value="active" ${options.zap_mode === "active" ? "selected" : ""}>Active — authorized targets only</option>`}
             </select>
-            <span class="hint">Active passes require <span class="mono">zap-full-scan.py</span>; the current container can always run the baseline. Leave baseline for routine assessment.</span>
+            <span class="hint">${esc(state.catalog.find(t => t.name === "zap")?.baseline_note || "Baseline requires zap-baseline.py on the selected executor. Availability has not been verified.")}</span>
           </div>
           <div class="field"></div>
         </div>
@@ -486,9 +491,10 @@ function stepConfigure() {
 
         <div class="divider mt-16 mb-16"></div>
         <p class="detail-label">SQL injection · sqlmap</p>
+        <p class="hint">Server policy permits levels 1–2 and fixes risk at 1.</p>
         <div class="form-grid">
           <div class="field"><label for="opt-sqlmap-level">Level</label><select class="select" id="opt-sqlmap-level" data-opt="sqlmap_level">${[1, 2].map((n) => `<option value="${n}" ${Number(options.sqlmap_level) === n ? "selected" : ""}>${n}${n === 1 ? " — minimal" : n === 5 ? " — exhaustive" : ""}</option>`).join("")}</select></div>
-          <div class="field"><label for="opt-sqlmap-risk">Risk</label><select class="select" id="opt-sqlmap-risk" data-opt="sqlmap_risk">${[1].map((n) => `<option value="${n}" ${Number(options.sqlmap_risk) === n ? "selected" : ""}>${n}${n === 1 ? " — safe" : n === 3 ? " — dangerous" : ""}</option>`).join("")}</select></div>
+          <div class="field"><label for="opt-sqlmap-risk">Risk</label><select class="select" id="opt-sqlmap-risk" data-opt="sqlmap_risk" disabled>${[1].map((n) => `<option value="${n}" ${Number(options.sqlmap_risk) === n ? "selected" : ""}>${n}${n === 1 ? " — safe" : n === 3 ? " — dangerous" : ""}</option>`).join("")}</select></div>
           <div class="field full"><label class="check"><input type="checkbox" data-opt="sqlmap_forms" ${options.sqlmap_forms ? "checked" : ""}> Parse and test HTML forms</label></div>
         </div>
 
@@ -508,8 +514,7 @@ function stepConfigure() {
           </div>
         </div>
 
-        <div class="divider mt-16 mb-16"></div>
-        <p class="hint">Server policy blocks credential attacks and elevated SQL testing risk.</p>
+        <p class="hint">Saved credentials support authenticated checks. Credential attacks are disabled.</p>
       </div>
     </details>
   </div>
@@ -653,6 +658,14 @@ function setStep(next) {
     if (state.error) { render(); return; }
   }
   if (next === 3) {
+    const zap = state.catalog.find(tool => tool.name === "zap");
+    if (state.tools.has("zap") && zap?.baseline_available === false &&
+        (["quick", "standard"].includes(state.profile) || state.options.zap_mode !== "active")) {
+      state.error = zap.baseline_note + " Deselect ZAP to proceed without this check.";
+      state.step = 2;
+      render();
+      return;
+    }
     if (!state.tools.size) { state.error = "Select at least one tool."; state.step = 2; render(); return; }
   }
   state.step = next;
@@ -833,7 +846,7 @@ export async function wizardView(ctx) {
         const names = new Set(PROFILES[state.profile].tools);
         const allowed = typeToolNames();
         state.tools = new Set(state.catalog.filter((tool) =>
-          tool.available !== false && names.has(tool.name) && allowed.has(tool.name))
+          availableByDefault(tool) && names.has(tool.name) && allowed.has(tool.name))
           .map((tool) => tool.name));
       }
       render({ preserveScroll: true });
