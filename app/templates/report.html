@@ -623,6 +623,28 @@
       {% endfor %}
     </tbody>
   </table>
+  {% for step in steps if step.tool == "azure_audit" %}
+  {% set cloud = step.summary_data %}
+  <h3>Azure CIS evidence</h3>
+  <p class="lead-sm">{{ cloud.get("subscription", "Subscription evidence unavailable") }} ·
+    {{ cloud.get("standards", []) | join(", ") }} · {{ cloud.get("coverage", "none") }} provider coverage</p>
+  <p class="chart-note">Results reflect assigned standards in Microsoft Defender for Cloud at collection time.
+    Manually review unsupported checks and exemptions. These results do not establish certification.</p>
+  {% for issue in cloud.get("limitations", []) %}<p class="chart-note">{{ issue }}</p>{% endfor %}
+  {% if cloud.get("controls") %}
+  <p>{{ cloud["pass"] }} passed · {{ cloud["fail"] }} failed · {{ cloud.manual }} manual · {{ cloud.unknown }} unknown</p>
+  <table class="data-table">
+    <thead><tr><th>Control</th><th>Provider evidence</th><th>Decision</th></tr></thead>
+    <tbody>{% for row in cloud.controls %}
+      <tr><td>{{ row.rule }}</td><td>{{ row.title }}
+        {% for check in row.assessments if check.result != "pass" %}
+          <br>{{ check.result }} · {{ check.title }} · failed resources {{ check.get("failedResources", "unknown") }}
+        {% endfor %}
+      </td><td>{{ row.result }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+  {% endfor %}
   <p class="chart-note">Coverage counters are taken from each tool's own step summary. A tool
     that reports no counters may still have run; the run log in Appendix C is authoritative for
     command lines and exit codes.</p>

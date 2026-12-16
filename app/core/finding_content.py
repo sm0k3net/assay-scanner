@@ -240,6 +240,8 @@ def _web_block(finding: dict, description: str, remediation: str, kind: str) -> 
 def enrich_finding(finding: dict) -> dict:
     """Return an enriched copy of one finding; safe to apply repeatedly."""
     out = dict(finding or {})
+    if out.get("tool") in {"aws_audit", "azure_audit"}:
+        return out
     original_desc = _text(out.get("description"), MAX_DESCRIPTION)
     original_rem = _text(out.get("remediation"), MAX_REMEDIATION)
     description, remediation = original_desc, original_rem

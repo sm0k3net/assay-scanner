@@ -141,7 +141,7 @@ class CredentialCreate(BaseModel):
     # `app.core.credentials` validates presence/length with a 400 instead.
     name: str = Field(min_length=1, max_length=120)
     username: str = Field(min_length=1, max_length=120)
-    auth_type: Literal["password", "key", "windows", "aws", "http"] = "password"
+    auth_type: Literal["password", "key", "windows", "aws", "azure", "http"] = "password"
     secret: str = ""
     passphrase: str | None = None
     target: str = Field(default="", max_length=300)
@@ -151,7 +151,7 @@ class CredentialCreate(BaseModel):
 class CredentialUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     username: str | None = Field(default=None, min_length=1, max_length=120)
-    auth_type: Literal["password", "key", "windows", "aws", "http"] | None = None
+    auth_type: Literal["password", "key", "windows", "aws", "azure", "http"] | None = None
     secret: str | None = None
     passphrase: str | None = None
     target: str | None = Field(default=None, max_length=300)

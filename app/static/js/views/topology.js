@@ -148,7 +148,7 @@ export async function topologyView(ctx) {
         <h1 class="page-title">Network topology</h1>
         <p class="page-sub">Automated asset and service map. Generated from the asset inventory and scan findings.</p></div>
       <div class="row" style="gap:8px">
-        <a class="btn btn-ghost btn-sm" href="#/assets">${icon("server")}Assets</a>
+        <a class="btn btn-ghost btn-sm" href="#/assets?project=${encodeURIComponent(projectId)}">${icon("server")}Assets</a>
         <a class="btn btn-primary btn-sm" href="#/scans/new">${icon("play")}New scan</a>
       </div>
     </div>
@@ -187,13 +187,15 @@ export async function topologyView(ctx) {
           </div>
           <div class="row wrap mb-12" style="gap:8px">
             <input type="search" class="input" id="tp-search" aria-label="Find graph nodes" placeholder="Find host, service or network…">
+            <select class="select" id="tp-type" aria-label="Node type"><option value="">All node types</option></select>
             <select class="select" id="tp-jump" aria-label="Inspect graph node"></select>
           </div>
+          <details class="node-directory"><summary>Browse matching nodes <span id="node-count"></span></summary><div id="node-list"></div></details>
           <aside id="tp-card" hidden aria-live="polite"></aside>
           <div class="topo-viewport" id="tp-viewport" aria-label="Interactive asset graph. Drag to pan, scroll to zoom.">
             <div class="topo-stage" id="tp-stage">${graphSvg(payload)}</div>
           </div>
-          <div class="topo-hint">Drag to pan · Scroll or use + / − to zoom · Fit resets the view</div>
+          <div class="topo-hint">Drag to pan · Ctrl / ⌘ + scroll or use + / − to zoom · Fit resets the view</div>
           ${(() => {
             const rows = (payload.nodes || []).filter((node) => ["domain", "dns"].includes(node.type));
             if (!rows.length) return "";
@@ -282,6 +284,7 @@ export async function topologyView(ctx) {
   outlet.querySelector("#tp-fit")?.addEventListener("click", fitGraph);
 
   viewport?.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 1 / 1.12);
   }, { passive: false });
@@ -323,6 +326,11 @@ export async function topologyView(ctx) {
     const nodes=new Map(payload.nodes.map(n=>[n.id,n]));
     const elements=new Map([...graph.querySelectorAll(".topo-node")].map(el=>[el.dataset.node,el]));
     const card=outlet.querySelector("#tp-card"), search=outlet.querySelector("#tp-search"), jump=outlet.querySelector("#tp-jump");
+    const directory=outlet.querySelector("#node-list"), type=outlet.querySelector("#tp-type");
+    const degree=new Map();
+    for(const edge of payload.edges) for(const key of [edge.source,edge.target]) degree.set(key,(degree.get(key)||0)+1);
+    for(const key of [...new Set(payload.nodes.map(n=>n.type))].sort()) type.add(new Option(key,key));
+    directory.onclick=e=>{const item=e.target.closest("[data-inspect]");if(item) inspect(item.dataset.inspect);};
     function inspect(id) {
       const node=nodes.get(id);
       const links=payload.edges.filter(e=>e.source===id || e.target===id);
@@ -340,6 +348,9 @@ export async function topologyView(ctx) {
       });
       card.hidden=!node;
       jump.value=id || "";
+      const locationParams = new URLSearchParams(params);
+      if(node) locationParams.set("node",id); else locationParams.delete("node");
+      history.replaceState(history.state,"","#/topology?"+locationParams);
       if(!node){fitGraph();return;}
       const asset=node.type==="asset"?node:node.type==="service"?nodes.get([...related].find(k=>nodes.get(k)?.type==="asset")):null;
       const aid=asset?.id.slice(6);
@@ -352,7 +363,7 @@ export async function topologyView(ctx) {
         ${aid?`<a class="btn btn-subtle btn-sm" href="#/assets/${encodeURIComponent(aid)}">Open asset</a>`:""}
         ${aid||node.type==="project"?`<a class="btn btn-subtle btn-sm" href="#/findings?${esc(filters.toString())}">${aid?"Asset":"Project"} findings</a>`:""}
         <button class="btn btn-ghost btn-sm" data-close>Close</button></div>
-        <p>${links.length} connections ${asset?` · Asset findings · ${Object.entries(asset.severity).map(([k,v])=>esc(v+" "+k)).join(" · ")} · ${asset.kev} KEV · ${asset.eol} EOL`:""}</p>
+        <p>${links.length} connections ${asset?` · Asset findings · ${Object.entries(asset.severity || {}).map(([k,v])=>esc(v+" "+k)).join(" · ")} · ${Number(asset.kev||0)} KEV · ${Number(asset.eol||0)} EOL`:""}</p>
         <div class="row wrap tp-links">${links.map(e=>`<button class="btn btn-ghost btn-sm" data-next="${esc(neighbor(e))}">${e.source===id?"→":"←"} ${esc(e.label)} · ${esc(nodes.get(neighbor(e))?.label)}</button>`).join("")}</div>`;
       const pos=elements.get(id).transform.baseVal.getItem(0).matrix;
       scale=Math.max(1,scale);
@@ -366,9 +377,12 @@ export async function topologyView(ctx) {
     };
     search.oninput=()=>{
       const q=search.value.trim().toLowerCase();
-      const matches=payload.nodes.filter(n=>[n.label,n.type,n.sublabel,n.host,n.ip,n.port].join(" ").toLowerCase().includes(q));
+      const matches=payload.nodes.filter(n=>(!type.value || n.type===type.value) && [n.label,n.type,n.sublabel,n.host,n.ip,n.port].join(" ").toLowerCase().includes(q));
+      outlet.querySelector("#node-count").textContent="· "+matches.length;
+      directory.innerHTML=matches.map(n=>`<button data-inspect="${esc(n.id)}"><span>${esc(n.type)}</span><b>${esc(n.label)}</b><span>${degree.get(n.id)||0} links</span></button>`).join("") || "<p>No matching nodes</p>";
       jump.innerHTML=`<option value="">${matches.length} matching nodes</option>`+matches.map(n=>`<option value="${esc(n.id)}">${esc(n.type+" · "+n.label+" "+(n.host||""))}</option>`).join("");
     };
+    type.onchange=search.oninput;
     search.oninput();
     search.onkeydown=e=>{if(e.key==="Enter" && jump.options[1]) inspect(jump.options[1].value);};
     jump.onchange=()=>inspect(jump.value);

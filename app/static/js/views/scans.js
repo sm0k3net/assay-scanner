@@ -618,6 +618,22 @@ export async function scanView(ctx) {
 
   const panel = outlet.querySelector("#scan-panel");
 
+  function cloudCoverage() {
+    const step = steps.find(s => s.tool === "azure_audit");
+    if (!step) return "";
+    const c = step.summary || {};
+    return `<section class="card review-panel mb-16">
+      <div class="case-heading"><strong>Azure CIS coverage</strong>${statusBadge(step.status)}</div>
+      <p>${esc(c.standards?.join(", ") || step.error || "Awaiting provider evidence")}</p>
+      <div class="case-metrics">${["pass","fail","manual","unknown"].map(k=>`<div><span>${k}</span><strong>${fmtNumber(c[k] || 0)}</strong></div>`).join("")}</div>
+      ${(c.limitations || []).map(note=>`<p class="step-note">${esc(note)}</p>`).join("")}
+      ${(c.controls || []).length ? `<details class="mt-16"><summary>Review ${c.rules} controls · ${c.assessments} assessments</summary>
+        ${c.controls.map(r=>`<details class="control-review"><summary>${statusBadge(r.result)} ${esc(r.rule)} · ${esc(r.title)}</summary>
+          <p>Reported state · ${esc(r.actual)}</p>
+          ${r.assessments.map(a=>`<p>${statusBadge(a.result)} ${esc(a.title)} · failed resources ${esc(a.failedResources ?? "unknown")}</p>`).join("") || "No assessment details supplied."}</details>`).join("")}</details>` : ""}
+    </section>`;
+  }
+
   function summaryCard() {
     return `<div class="card">
       <div class="card-head"><div><h2 class="card-title">Severity mix</h2><p class="card-sub">Findings recorded by this scan</p></div></div>
@@ -711,7 +727,7 @@ export async function scanView(ctx) {
         <div class="card-head"><div><h2 class="card-title">PTES timeline</h2><p class="card-sub">Executed phases, durations and outcomes</p></div><span class="chip">${fmtNumber(steps.length)} steps</span></div>
         <div class="card-body" style="padding-top:10px">${html}</div>
       </div>
-      <div>${summaryCard()}</div>
+      <div>${cloudCoverage()}${summaryCard()}</div>
     </div>
     <div class="grid-3 mt-16">
       ${deltaCard()}

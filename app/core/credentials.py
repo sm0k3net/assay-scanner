@@ -12,17 +12,18 @@ from __future__ import annotations
 
 import os
 import threading
+from uuid import UUID
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
 from .. import config, db
 
-AUTH_TYPES = {"password", "key", "windows", "aws", "http"}
+AUTH_TYPES = {"password", "key", "windows", "aws", "azure", "http"}
 
 # auth_type -> transport protocol used to pick a credential for a tool.
 PROTOCOLS = {"password": "ssh", "key": "ssh", "windows": "winrm",
-             "aws": "aws", "http": "http"}
+             "aws": "aws", "azure": "azure", "http": "http"}
 _KEY_LOCK = threading.Lock()
 _FERNET_CACHE: dict[str, tuple[float, Fernet]] = {}
 
@@ -147,6 +148,13 @@ def get_credential(credential_id: str) -> dict:
     return serialize(row)
 
 
+def _azure_ids(username, target, tenant):
+    try:
+        return tuple(str(UUID(str(value))) for value in (username, target, tenant))
+    except ValueError as exc:
+        raise CredentialError("Azure requires valid application, subscription and tenant UUIDs") from exc
+
+
 def create_credential(project_id: str, data: dict[str, Any],
                       created_by: str = "operator") -> dict:
     if not _project_row(project_id):
@@ -168,6 +176,9 @@ def create_credential(project_id: str, data: dict[str, Any],
         passphrase = str(passphrase)
         if not passphrase:
             passphrase = None
+    if auth_type == "azure":
+        username, subscription, passphrase = _azure_ids(username, data.get("target"), passphrase)
+        data = dict(data, target=subscription, port=443)
     port = int(data.get("port") or 22)
     if not 1 <= port <= 65535:
         raise CredentialError("port must be between 1 and 65535")
@@ -210,6 +221,9 @@ def update_credential(credential_id: str, data: dict[str, Any]) -> dict:
         auth_type = str(data["auth_type"]).lower()
         if auth_type not in AUTH_TYPES:
             raise CredentialError(f"auth_type must be one of {sorted(AUTH_TYPES)}")
+        if auth_type != row["auth_type"] and "azure" in (auth_type, row["auth_type"]):
+            raise CredentialError("Create a separate credential for another Azure identity")
+        update["protocol"] = PROTOCOLS[auth_type]
         update["auth_type"] = auth_type
         audit_bits.append(f"auth={auth_type}")
     if data.get("secret") is not None:
@@ -229,6 +243,14 @@ def update_credential(credential_id: str, data: dict[str, Any]) -> dict:
         if not 1 <= port <= 65535:
             raise CredentialError("port must be between 1 and 65535")
         update["port"] = port
+    if row["auth_type"] == "azure":
+        user, sub, tenant = _azure_ids(update.get("username", row["username"]),
+                                       update.get("target", row["target"]),
+                                       data.get("passphrase") if data.get("passphrase") is not None
+                                       else decrypt(row["passphrase_enc"]))
+        if (user, sub, tenant) != (row["username"], row["target"], decrypt(row["passphrase_enc"])):
+            raise CredentialError("Azure identity is immutable. Create a new credential.")
+        update["port"] = 443
     if not update:
         return get_credential(credential_id)
     update["updated_at"] = db.now()

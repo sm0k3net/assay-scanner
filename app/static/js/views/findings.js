@@ -13,7 +13,7 @@ import {
 const LIMIT = 25;
 const TOOL_OPTIONS = ["nmap", "subfinder", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap", "sqlmap", "hydra", "ssh_inventory"];
 const DATE_OPTIONS = [["", "Any time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last 365 days"]];
-const SORT_OPTIONS = [["severity", "Severity"], ["risk", "Risk score"], ["cvss", "CVSS"], ["deadline","Due date"], ["created", "Newest"], ["name", "Name"]];
+const SORT_OPTIONS = [["severity", "Severity"], ["risk", "Risk score"], ["cvss", "CVSS"], ["deadline","Due date"], ["created", "Newest"], ["name", "Name"], ["confidence","Confidence"], ["asset","Asset"], ["tool","Tool"], ["status","Lifecycle"], ["age","Age"]];
 const BULK_STATUSES = ["open", "triaged", "assigned", "accepted_risk", "mitigated", "verified_fixed", "false_positive"];
 
 function normalizeFinding(raw) {
@@ -126,7 +126,7 @@ function epssPct(value) {
 
 function triagePanel(f) {
   return `<div class="triage-panel">
-    <div class="row-between mb-8"><span class="detail-label" style="margin:0">Triage</span><span class="hint">Changes are audited</span></div>
+    <div class="case-heading"><strong>Triage</strong><span>Changes are audited</span></div>
     <div class="triage-grid">
       <div class="field"><label for="tri-status-${esc(f.id)}">Lifecycle status</label>
         <select class="select input-sm" id="tri-status-${esc(f.id)}" data-triage-field="status">
@@ -139,30 +139,34 @@ function triagePanel(f) {
       <div class="field"><label for="tri-due-${esc(f.id)}">Due date</label>
         <input class="input input-sm" id="tri-due-${esc(f.id)}" type="date" data-triage-field="due_date" value="${esc(String(f.due_date || "").slice(0, 10))}">
       </div>
-      <div class="field"><label for="tri-ticket-${esc(f.id)}">Ticket reference <span class="hint">required when triaged/assigned</span></label>
+      <div class="field"><label for="tri-ticket-${esc(f.id)}">Ticket reference <span data-required-ticket ${["triaged","assigned"].includes(f.status) ? "" : "hidden"}>Required</span></label>
         <input class="input input-sm mono" id="tri-ticket-${esc(f.id)}" data-triage-field="ticket_ref" maxlength="240" placeholder="JIRA-123 / SEC-456" value="${esc(f.ticket_ref || "")}">
       </div>
-      <div class="field"><label for="tri-note-${esc(f.id)}">Analyst note</label>
+      <div class="field full"><label for="tri-note-${esc(f.id)}">Analyst note</label>
         <input class="input input-sm" id="tri-note-${esc(f.id)}" data-triage-field="note" maxlength="2000" placeholder="Why this decision?">
       </div>
-      <div class="field full"><label for="tri-reason-${esc(f.id)}">Risk acceptance reason <span class="hint">required for risk accepted</span></label>
+      <fieldset class="triage-grid full" data-acceptance ${f.status === "accepted_risk" ? "" : "hidden"}>
+      <legend>Risk acceptance</legend>
+      <div class="field full"><label for="tri-reason-${esc(f.id)}">Justification *</label>
         <textarea class="textarea input-sm" id="tri-reason-${esc(f.id)}" data-triage-field="triage_reason" rows="2" maxlength="2000" placeholder="Business/technical justification for accepting this risk">${esc(f.triage_reason || "")}</textarea>
       </div>
-      <div class="field"><label for="tri-acc-ref-${esc(f.id)}">Acceptance reference / document <span class="hint">required</span></label>
+      <div class="field"><label for="tri-acc-ref-${esc(f.id)}">Reference *</label>
         <input class="input input-sm mono" id="tri-acc-ref-${esc(f.id)}" data-triage-field="acceptance_ref" maxlength="500" placeholder="Ticket, risk register ID or document URL" value="${esc(f.acceptance_ref || "")}">
       </div>
-      <div class="field"><label for="tri-acc-by-${esc(f.id)}">Approved by <span class="hint">required</span></label>
+      <div class="field"><label for="tri-acc-by-${esc(f.id)}">Approved by *</label>
         <input class="input input-sm" id="tri-acc-by-${esc(f.id)}" data-triage-field="acceptance_approved_by" maxlength="160" placeholder="Name / role" value="${esc(f.acceptance_approved_by || "")}">
       </div>
       <div class="field"><label for="tri-acc-exp-${esc(f.id)}">Acceptance expiry</label>
         <input class="input input-sm" id="tri-acc-exp-${esc(f.id)}" type="date" data-triage-field="acceptance_expires" value="${esc(String(f.acceptance_expires || "").slice(0, 10))}">
       </div>
+      </fieldset>
     </div>
-    <div class="row wrap mt-12" style="gap:6px">
+    <input type="checkbox" hidden data-confirm-confidence>
+    <p class="hint mt-12">Stage a decision, then save to apply it.</p>
+    <div class="case-actions">
       <button class="btn btn-primary btn-sm" type="button" data-save-triage="${esc(f.id)}">${icon("check")}Save triage</button>
       <button class="btn btn-ghost btn-sm" type="button" data-quick-triage="${esc(f.id)}" data-status="confirmed">${icon("checkCircle")}Confirm</button>
       <button class="btn btn-ghost btn-sm" type="button" data-quick-triage="${esc(f.id)}" data-status="false_positive">${icon("x")}False positive</button>
-      <span class="hint">Use the form above to accept risk; a reason, reference and approver are required.</span>
       <button class="btn btn-ghost btn-sm" type="button" data-quick-triage="${esc(f.id)}" data-status="verified_fixed">${icon("check")}Fixed</button>
     </div>
   </div>`;
@@ -170,52 +174,49 @@ function triagePanel(f) {
 
 function detailPanel(f) {
   const refs = f.refs;
+  const metrics = [
+    ["Risk score", riskPill(f.risk_score)], ["Severity", severityChip(f.severity)],
+    ["Confidence", confidenceChip(f.confidence, f.confidence_score)],
+    ["Validation", esc((f.validation_status || "observed").replaceAll("_"," "))],
+    ...(f.cvss != null ? [["CVSS", cvssCell(f)]] : []),
+    ...(f.cve ? [["CVE",esc(f.cve)],["CISA KEV", f.kev ? kevBadge(true) : "No match recorded"],
+      ["EPSS", f.epss == null ? "Unavailable" : epssPct(f.epss)]] : []),
+    ...(f.cwe ? [["CWE",esc(f.cwe)]] : []),
+    ...(f.owasp ? [["OWASP",esc(f.owasp)]] : []),
+    ...(!["aws_audit","azure_audit"].includes(f.tool) && f.likelihood != null ? [["Estimated likelihood",esc(fmtNumber(f.likelihood)) + "%"]] : []),
+    ...(f.eol ? [["Lifecycle", eolBadge(true)]] : []),
+    ...(f.fixed_version || f.patch_status ? [["Patch", f.fixed_version ? "Fixed in " + esc(f.fixed_version) : patchChip(f.patch_status)]] : [])
+  ];
   return `<div class="finding-detail">
     <div class="detail-grid">
-      <div>
+      <div class="stack-sm"><section class="case-card">
         <p class="detail-label">Description</p>
         <p class="detail-text">${esc(f.description || "No description was recorded for this finding.")}</p>
         ${f.evidence ? `<p class="detail-label mt-16">Evidence</p><pre class="evidence-block">${esc(f.evidence)}</pre>` : ""}
         ${f.remediation ? `<p class="detail-label mt-16">Remediation</p><p class="detail-text">${esc(f.remediation)}</p>` : ""}
         ${refs.length ? `<p class="detail-label mt-16">References</p><div class="ref-list">${refs.map((ref) => `<a href="${esc(linkUrl(ref))}" target="_blank" rel="noopener noreferrer">${icon("external")}${esc(truncate(ref, 70))}</a>`).join("")}</div>` : ""}
+      </section>
+      ${triagePanel(f)}
       </div>
       <div class="stack-sm">
-        <div>
-          <p class="detail-label">Risk &amp; intelligence</p>
-          <div class="intel-grid">
-            <div class="intel-item"><span class="k">Risk score</span><span class="v">${riskPill(f.risk_score)}</span></div>
-            <div class="intel-item"><span class="k">CVSS</span><span class="v">${cvssCell(f)}</span></div>
-            <div class="intel-item"><span class="k">CVE</span><span class="v mono">${esc(f.cve || "—")}</span></div>
-            <div class="intel-item"><span class="k">CWE</span><span class="v">${esc(f.cwe || "—")}</span></div>
-            <div class="intel-item"><span class="k">OWASP</span><span class="v mono">${esc(f.owasp || "—")}</span></div>
-            <div class="intel-item"><span class="k">Likelihood</span><span class="v">${f.likelihood != null ? `${fmtNumber(f.likelihood)}%` : "—"}</span></div>
-            <div class="intel-item"><span class="k">KEV</span><span class="v">${f.kev ? kevBadge(true) : "No"}</span></div>
-            <div class="intel-item"><span class="k">EPSS</span><span class="v">${epssPct(f.epss)}</span></div>
-            <div class="intel-item"><span class="k">EOL software</span><span class="v">${f.eol ? eolBadge(true) : "No"}</span></div>
-            <div class="intel-item"><span class="k">Patch</span><span class="v">${f.fixed_version ? `Fixed in <span class="mono">${esc(f.fixed_version)}</span>` : patchChip(f.patch_status)}</span></div>
-          </div>
-        </div>
-        <div>
-          <p class="detail-label">Context</p>
+        <section class="case-card">
+          <div class="case-heading"><strong>Risk &amp; intelligence</strong>${f.is_new ? '<span class="new-badge">New</span>' : ""}</div>
+          <div class="case-metrics">${metrics.map(([label,value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("")}</div>
+          ${!f.cve ? '<p class="hint mt-8">No CVE linked. CVE-based intelligence is unavailable.</p>' : ""}
+        </section>
+        <section class="case-card">
+          <div class="case-heading"><strong>Context</strong><span data-detail-status>${statusBadge(f.status)}</span></div>
           <div class="intel-grid">
             <div class="intel-item"><span class="k">Project</span><span class="v">${esc(f.project_name || "—")}</span></div>
             <div class="intel-item"><span class="k">Scan</span><span class="v"><a href="#/scans/${esc(f.scan_id || "")}?tab=findings">${esc(f.scan_name || f.scan_id || "—")}</a></span></div>
-            <div class="intel-item"><span class="k">Asset</span><span class="v mono"><a href="#/findings?q=${encodeURIComponent(f.host || "")}">${esc(f.host || "—")}</a></span></div>
+            <div class="intel-item"><span class="k">Asset</span><span class="v mono"><a href="${f.asset_id ? "#/assets/"+encodeURIComponent(f.asset_id) : "#/findings?q="+encodeURIComponent(f.host || "")}">${esc(f.host || "—")}</a></span></div>
             <div class="intel-item"><span class="k">Tool</span><span class="v">${esc(f.tool || "—")}</span></div>
             <div class="intel-item"><span class="k">First seen</span><span class="v">${f.first_seen ? esc(fmtDate(f.first_seen)) : "—"}</span></div>
             <div class="intel-item"><span class="k">Last seen</span><span class="v">${f.last_seen ? esc(timeAgo(f.last_seen)) : "—"}</span></div>
             <div class="intel-item"><span class="k">Occurrences</span><span class="v">${fmtNumber(f.scan_count)} scan${Number(f.scan_count) === 1 ? "" : "s"}</span></div>
-            <div class="intel-item"><span class="k">Confidence</span><span class="v">${confidenceChip(f.confidence, f.confidence_score)}</span></div>
           </div>
-          <div class="row wrap mt-8" style="gap:6px">
-            ${severityChip(f.severity)}
-            <span data-detail-status>${statusBadge(f.status)}</span>
-            ${f.is_new ? `<span class="new-badge">New</span>` : ""}
-            ${f.cve ? `<span class="cve-chip">${esc(f.cve)}</span>` : ""}
-            ${f.cvss_vector ? `<span class="chip chip-mono" title="CVSS vector">${esc(f.cvss_vector)}</span>` : ""}
-          </div>
-        </div>
-        ${triagePanel(f)}
+          ${f.cvss_vector ? `<code>${esc(f.cvss_vector)}</code>` : ""}
+        </section>
       </div>
     </div>
   </div>`;
@@ -572,16 +573,16 @@ export async function findingsView(ctx) {
       <div class="table-wrap">
         <table class="data table-stack findings-table" id="f-datatable">
           <thead><tr>
-            <th style="width:28px"><span class="sr-only">Expand</span></th>
-            <th style="width:78px">Severity</th>
-            <th style="width:96px">Risk</th>
-            <th>Finding</th>
-            <th style="width:104px">Confidence</th>
-            <th style="width:56px">CVSS</th>
-            <th style="width:150px">Asset</th>
-            <th style="width:112px">Tool</th>
-            <th style="width:114px">Lifecycle</th>
-            <th style="width:106px">Age</th>
+            <th style="width:46px"><span class="sr-only">Details</span></th>
+            ${[["severity","Severity",94],["risk","Risk",70],["name","Finding",0],
+              ["confidence","Confidence",128],["cvss","CVSS",74],["asset","Asset",150],
+              ["tool","Tool",116],["status","Lifecycle",130],["age","Age",110]].map(([key,label,width])=>{
+                const active = state.sort === key;
+                const direction = state.order === "asc" ? "ascending" : "descending";
+                return `<th scope="col" ${width ? `style="width:${width}px"` : ""}
+                  aria-sort="${active ? direction : "none"}"><button class="col-sort" data-sort="${key}"
+                  aria-label="Sort by ${label}">${label}<span aria-hidden="true">${active ? (state.order === "asc" ? "↑" : "↓") : "↕"}</span></button></th>`;
+              }).join("")}
           </tr></thead>
           <tbody id="f-rows"></tbody>
         </table>
@@ -631,6 +632,8 @@ export async function findingsView(ctx) {
     const btn = tableEl.querySelector(`[data-expand="${CSS.escape(id)}"]`);
     if (!row || !btn) return;
     const open = row.hidden;
+    btn.title = open ? "Collapse details" : "Expand details";
+    btn.setAttribute("aria-label", (open ? "Hide" : "Show") + " details for " + (items.find(f=>f.id===id)?.name || "finding"));
     row.hidden = !open;
     btn.classList.toggle("open", open);
     btn.setAttribute("aria-expanded", String(open));
@@ -861,6 +864,13 @@ export async function findingsView(ctx) {
   });
 
   tableEl.addEventListener("click", (event) => {
+    const column = event.target.closest("[data-sort]");
+    if (column) {
+      const sort = column.dataset.sort;
+      const asc = state.sort === sort ? state.order !== "asc" : ["name","asset","tool","status"].includes(sort);
+      setView({sort, order:asc ? "asc" : "desc"});
+      return;
+    }
     const expand = event.target.closest("[data-expand]");
     if (expand) { toggleDetail(expand.dataset.expand); return; }
     const save = event.target.closest("[data-save-triage]");
@@ -879,8 +889,11 @@ export async function findingsView(ctx) {
         acceptance_approved_by: field("acceptance_approved_by").trim(),
         acceptance_expires: field("acceptance_expires"),
       };
+      if (panel.querySelector("[data-confirm-confidence]").checked) payload.confidence = "confirmed";
       if (!payload.note) delete payload.note;
-      if (!payload.due_date) delete payload.due_date;
+      if (payload.status !== "accepted_risk") {
+        for (const key of ["triage_reason","acceptance_ref","acceptance_approved_by","acceptance_expires"]) delete payload[key];
+      }
       if (["triaged", "assigned"].includes(payload.status) && !payload.ticket_ref) {
         toast("A ticket reference is required for triaged/assigned findings.", "error");
         return;
@@ -898,11 +911,18 @@ export async function findingsView(ctx) {
         toast("Open the finding and complete the acceptance reason, reference and approver.", "info");
         return;
       }
+      const panel = quick.closest(".triage-panel");
       if (quick.dataset.status === "confirmed") {
-        saveTriage(quick.dataset.quickTriage, { confidence: "confirmed" }, quick);
-        return;
+        const confirm = panel.querySelector("[data-confirm-confidence]");
+        confirm.checked = !confirm.checked;
+        quick.setAttribute("aria-pressed", String(confirm.checked));
+        quick.lastChild.textContent = confirm.checked ? "Confirmation pending" : "Confirm";
+      } else {
+        const field = panel.querySelector('[data-triage-field="status"]');
+        field.value = quick.dataset.status;
+        field.dispatchEvent(new Event("change", {bubbles:true}));
       }
-      saveTriage(quick.dataset.quickTriage, { status: quick.dataset.status }, quick);
+      panel.querySelector("[data-save-triage]").focus();
       return;
     }
     const row = event.target.closest("tr[data-row]");
@@ -910,16 +930,23 @@ export async function findingsView(ctx) {
   });
 
   tableEl.addEventListener("change", (event) => {
-    const select = event.target.closest("[data-status]");
-    if (!select) return;
-    const entry = items.find((f) => f.id === select.dataset.status);
-    if (["triaged", "assigned"].includes(select.value) && !String(entry?.ticket_ref || "").trim()) {
-      toast("Open the finding to add a ticket reference before triaging.", "info");
-      select.value = entry?.status || "open";
+    if (event.target.matches('[data-triage-field="status"]')) {
+      const panel = event.target.closest(".triage-panel");
+      panel.querySelector("[data-acceptance]").hidden = event.target.value !== "accepted_risk";
+      panel.querySelector("[data-required-ticket]").hidden = !["triaged","assigned"].includes(event.target.value);
       return;
     }
-    if (select.value === "accepted_risk") {
-      toast("Open the finding to record the acceptance reason, reference and approver.", "info");
+    const select = event.target.closest("select[data-status]");
+    if (!select) return;
+    const entry = items.find((f) => f.id === select.dataset.status);
+    if (select.value === "accepted_risk" ||
+        (["triaged", "assigned"].includes(select.value) && !entry?.ticket_ref)) {
+      const row = tableEl.querySelector(`tr[data-detail="${CSS.escape(select.dataset.status)}"]`);
+      if (row.hidden) toggleDetail(select.dataset.status);
+      const status = row.querySelector('[data-triage-field="status"]');
+      status.value = select.value;
+      status.dispatchEvent(new Event("change", {bubbles:true}));
+      row.querySelector(`[data-triage-field="${select.value === "accepted_risk" ? "triage_reason" : "ticket_ref"}"]`).focus();
       select.value = entry?.status || "open";
       return;
     }
@@ -927,7 +954,14 @@ export async function findingsView(ctx) {
   });
 
   const onDocKey = (event) => {
-    if(event.key==="Escape") closePopovers();
+    if(event.key==="Escape") {
+      closePopovers();
+      const detail = event.target.closest("tr[data-detail]");
+      if (detail) {
+        toggleDetail(detail.dataset.detail);
+        tableEl.querySelector(`[data-expand="${CSS.escape(detail.dataset.detail)}"]`)?.focus();
+      }
+    }
     if(event.key==="/" && !document.querySelector(".modal,.drawer") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.target.closest("input,textarea,select,[contenteditable]")){
       event.preventDefault();outlet.querySelector("#f-q").focus();
     }

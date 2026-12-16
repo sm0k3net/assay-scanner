@@ -240,6 +240,15 @@ def test_finding_sorting(client):
     names = [item["name"] for item in by_name]
     assert names == sorted(names)
 
+    for column, field in (("asset", "host"), ("tool", "tool"), ("status", "status")):
+        for direction in ("asc", "desc"):
+            values = [r[field].lower() for r in items(sort=column, order=direction)]
+            assert values == sorted(values, reverse=direction == "desc")
+    rank = {"confirmed": 3, "likely": 2, "informational": 1}
+    confidence = [rank[r["confidence"]] for r in items(sort="confidence", order="desc")]
+    assert confidence == sorted(confidence, reverse=True)
+    oldest = items(sort="age", order="desc")
+    assert oldest[0]["name"] == "info header"
     by_created = items(sort="created", order="asc")
     assert by_created[0]["name"] == "info header"
     assert by_created[-1]["name"] == "critical rce"

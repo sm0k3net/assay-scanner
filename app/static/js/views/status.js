@@ -91,7 +91,7 @@ function feedDetails(feeds) {
     <div class="intel-item"><span class="k">KEV updated</span><span class="v">${kev.updated ? timeAgo(kev.updated) : "—"}</span></div>
     <div class="intel-item"><span class="k">EPSS mode</span><span class="v" style="text-transform:capitalize">${esc(epssMode)}</span></div>
     <div class="intel-item"><span class="k">EPSS cache</span><span class="v">${epss.cache ? `${fmtNumber(epss.cache)} scores` : "—"}</span></div>
-    <div class="intel-item"><span class="k">Outbound</span><span class="v">CISA / EPSS only</span></div>
+    <div class="intel-item"><span class="k">Feed destinations</span><span class="v">CISA / EPSS only</span></div>
   </div>`;
 }
 
@@ -161,6 +161,7 @@ export async function statusView(ctx) {
   const due = scheduler ? Number(scheduler.due || 0) : 0;
 
   const alerts=[];
+  if(!diskTotal) alerts.push("Storage capacity unavailable");
   if (!dbOk) alerts.push(data.db.ok==null?"Database status unavailable":"Database check failed");
   if (diskUsedPct>=78) alerts.push("Disk usage is "+diskUsedPct+"%");
   if (schedulerEnabled && !scheduler.running) alerts.push("Scheduler enabled but stopped");
@@ -186,7 +187,12 @@ export async function statusView(ctx) {
 
   <section class="service-overview mb-16" aria-label="Health summary">
     <div><strong>${alerts.length ? "Review "+alerts.length+" system notice"+(alerts.length===1?"":"s") : "No system notices"}</strong>
-    <p>${alerts.map(esc).join(" · ") || "All reported checks are clear."}</p></div>
+    <p>${alerts.length ? "Choose a notice to review its source." : "All reported checks are clear."}</p>
+    <div class="notice-actions">${alerts.map(msg=>{
+      const target = msg.includes("tool") ? "tools" : msg.includes("KEV") ? "feeds" : msg.includes("Scheduler") ? "runtime" : msg.includes("Docker") ? "runtime" : "security";
+      return ["tools","feeds"].includes(target) ? `<button data-notice="${target}">${esc(msg)} →</button>`
+        : `<a href="#/settings?section=${target}">${esc(msg)} →</a>`;
+    }).join("")}</div></div>
     <div><span>Disk usage</span><progress max="100" value="${diskUsedPct}"></progress><span>${diskTotal?diskUsedPct+"% used":"Unknown"}</span></div>
     <div><span>Tool readiness</span><progress max="${data.tools.length||1}" value="${data.available}"></progress><span>${data.available} of ${data.tools.length} ready</span></div>
   </section>
@@ -229,6 +235,7 @@ export async function statusView(ctx) {
       <section class="card">
         <div class="card-head"><div><h2 class="card-title">Tool health</h2><p class="card-sub">Executor detection at startup and on refresh</p></div><span class="chip chip-mono">${fmtNumber(data.available)}/${fmtNumber(data.tools.length)} ready</span></div>
         <div class="tool-search"><input class="input" type="search" id="tool-q" aria-label="Search tool health" placeholder="Search by tool, phase or backend">
+          <select class="select" id="tool-phase" aria-label="Filter by phase"><option value="">All phases</option></select>
           <select class="select" id="tool-state" aria-label="Tool availability"><option value="all">All tools</option><option value="off">Unavailable</option><option value="on">Available</option></select>
           <span class="small muted" id="tool-count" role="status"></span></div>
         <div id="tool-list"></div>
@@ -276,13 +283,24 @@ export async function statusView(ctx) {
   const search=outlet.querySelector("#tool-q"), state=outlet.querySelector("#tool-state");
   function filterTools() {
     const q=search.value.trim().toLowerCase();
-    const tools=data.tools.filter(t=>(state.value==="all" || Boolean(t.available)===(state.value==="on")) &&
+    const tools=data.tools.filter(t=>(!phase.value || phase.value===t.phase) && (state.value==="all" || Boolean(t.available)===(state.value==="on")) &&
       [t.name,t.label,t.binary,t.phase,PHASE_LABEL[t.phase],t.backend,t.version].join(" ").toLowerCase().includes(q));
     outlet.querySelector("#tool-list").innerHTML=tools.length || !data.tools.length ? toolsTable(tools) :
       '<p class="card-body muted">No tools match these filters.</p>';
     outlet.querySelector("#tool-count").textContent=tools.length+" shown";
   }
-  search.oninput=state.onchange=filterTools;
+  const phase=outlet.querySelector("#tool-phase");
+  for (const value of [...new Set(data.tools.map(t=>t.phase).filter(Boolean))].sort())
+    phase.add(new Option(PHASE_LABEL[value] || value,value));
+  search.oninput=state.onchange=phase.onchange=filterTools;
+  outlet.querySelectorAll("[data-notice]").forEach(btn=>btn.onclick=()=>{
+    if (btn.dataset.notice==="feeds") {
+      outlet.querySelector("#st-intel-inline").focus();
+      return;
+    }
+    state.value="off"; phase.value=""; search.value=""; filterTools();
+    state.focus(); state.scrollIntoView({block:"center"});
+  });
   filterTools();
   async function refreshIntel(btn) {
     if (!btn) return;

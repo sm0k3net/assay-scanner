@@ -199,6 +199,15 @@ away in the scan view or **Reports**. All artifacts live under `data/reports/`.
 
 ## 5. Infrastructure, credentials, assets and schedules
 
+### Cloud security audits
+
+Choose **New scan → Cloud** for a provider-specific connection guide. The
+[AWS audit](docs/AWS-AUDIT.md) checks account and regional configuration.
+The [Azure audit](docs/AZURE-AUDIT.md) reads assigned CIS Azure Foundations
+evaluations from Defender for Cloud for one subscription. Review unknown and
+manual controls alongside findings before drawing compliance conclusions.
+
+
 ### nmap vulnerability scripts
 The nmap adapter is both discovery and vulnerability analysis: it parses OS
 matches, services/CPE/banners and NSE script output. The profile selects the scripts.

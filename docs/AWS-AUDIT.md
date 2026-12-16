@@ -2,6 +2,15 @@
 
 Profile `assay-aws-cis/3` · 45 rules · account-wide + every enabled region.
 
+## Connect an account
+
+1. Use a dedicated read-only IAM identity in the authorized AWS account. Compare the [AWS SecurityAudit policy](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/SecurityAudit.html) with the services below and grant only the required read permissions. Prefer temporary credentials valid for the full audit.
+2. In **New scan → Cloud → Amazon Web Services**, choose a project and open **Manage credentials**. Save the AWS access key ID, secret access key and, for temporary credentials, the session token. Leave the region blank for enabled-region discovery or specify a region to narrow coverage.
+3. Return to setup, choose **Reload credentials**, select the credential and project targets, and verify authorization. The credential determines the AWS account. The cloud audit does not probe project hosts.
+4. Review the account ID, regions and unknown checks before relying on the result. Missing permissions can leave gaps. API clients that omit a project credential can still use the configured boto3 credential chain, so verify that identity separately.
+
+For Azure subscriptions, follow the [Azure guide](AZURE-AUDIT.md).
+
 ## Why the first scan showed only 3 findings
 
 Regional boto3 clients were created without a region when the AWS credential had no

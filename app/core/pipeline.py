@@ -35,7 +35,7 @@ TOOL_ORDER = {
 # injects it once and the adapter decides whether the type fits (SSH key vs AWS
 # access key); a mismatch fails the step, never the scan.
 CREDENTIALED_TOOLS = frozenset({"ssh_inventory", "linux_audit", "windows_audit",
-                                "aws_audit", "zap", "nuclei"})
+                                "aws_audit", "azure_audit", "zap", "nuclei"})
 
 
 class StepLogger:
@@ -615,7 +615,14 @@ def execute_scan(scan_id: str) -> None:
         db.update("scan_steps", scope_step["id"], {"status": "running", "started_at": db.now(),
                                                    "output_file": str(scope_log.path)})
         max_hosts = int(options.get("max_hosts", config.MAX_HOSTS))
-        targets, skipped_targets, expanded = _load_targets(scan_id, max_hosts)
+        cloud = scan.get("scan_type") == "cloud"
+        if cloud:
+            if tools not in (["azure_audit"], ["aws_audit"]):
+                raise ValueError("Cloud assessment requires exactly one provider")
+            targets = [ToolTarget(host=t["value"], kind=t["kind"]) for t in load_scan_targets(scan_id)]
+            skipped_targets, expanded = [], len(targets)
+        else:
+            targets, skipped_targets, expanded = _load_targets(scan_id, max_hosts)
         scope_log.write(f"loaded {len(load_scan_targets(scan_id))} target spec(s), "
                         f"expanded to {len(targets)} scannable host(s)")
         for item in skipped_targets:
@@ -625,12 +632,12 @@ def execute_scan(scan_id: str) -> None:
                         log=scope_log)
             raise RuntimeError("no valid targets after expansion")
         try:
-            for host in {target.host for target in targets}:
+            for host in (() if cloud else {target.host for target in targets}):
                 validated_addresses(host)
         except ValueError as exc:
             finish_step(scope_step, "failed", error=str(exc), log=scope_log)
             raise
-        shared["urls"] = _probe_web_urls(targets, options, scope_log, cancel.is_set, shared)
+        shared["urls"] = [] if cloud else _probe_web_urls(targets, options, scope_log, cancel.is_set, shared)
         if shared["urls"]:
             scope_log.write(f"live web endpoints: {len(shared['urls'])}")
         summary = {"target_specs": len(load_scan_targets(scan_id)), "hosts": len(targets),
@@ -729,7 +736,8 @@ def execute_scan(scan_id: str) -> None:
                 summary = {**(outcome.summary or {}), "findings": inserted,
                            "findings_raw": len(outcome.findings or []), "duration_s": duration,
                            "backend": detail, "targets": len(targets)}
-                targets = _propagate_discoveries(targets, shared, max_hosts, tool_log)
+                if not cloud:
+                    targets = _propagate_discoveries(targets, shared, max_hosts, tool_log)
                 command = " ; ".join(ctx.command_log[-4:]) if ctx.command_log else ""
                 outcome_status = outcome.status or ("completed" if outcome.ok else "failed")
                 if outcome_status not in {"completed", "partial", "failed", "skipped", "cancelled"}:

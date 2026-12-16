@@ -104,8 +104,8 @@ SCAN_TYPES = {
     "cloud": {
         "label": "Cloud security audit",
         "description": ("Read-only cloud account configuration review against a CIS "
-                        "baseline. Currently AWS."),
-        "tools": ["aws_audit"],
+                        "baseline for AWS or Azure."),
+        "tools": ["aws_audit", "azure_audit"],
     },
 }
 

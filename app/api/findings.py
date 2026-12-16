@@ -24,6 +24,11 @@ SEVERITY_RANK_SQL = ("CASE f.severity WHEN 'critical' THEN 5 WHEN 'high' THEN 4 
 SORT_SQL = {
     "severity": SEVERITY_RANK_SQL,
     "created": "f.created_at",
+    "confidence": "CASE f.confidence WHEN 'confirmed' THEN 3 WHEN 'likely' THEN 2 ELSE 1 END",
+    "asset": "f.host COLLATE NOCASE",
+    "tool": "f.tool COLLATE NOCASE",
+    "status": ("CASE lower(trim(f.status)) WHEN 'confirmed' THEN 'triaged' "
+               "WHEN 'accepted' THEN 'accepted_risk' ELSE coalesce(f.status, 'open') END COLLATE NOCASE"),
     "name": "f.name COLLATE NOCASE",
     "risk": "COALESCE(f.risk_score, 0)",
 }
@@ -176,6 +181,9 @@ def _conditions(project_id: str | None, scan_id: str | None, severity: str | Non
 
 def _order_clause(sort: str | None, order: str | None) -> str:
     direction = "ASC" if str(order or "desc").lower() == "asc" else "DESC"
+    if sort == "age":
+        age_order = "ASC" if direction == "DESC" else "DESC"
+        return f"COALESCE(NULLIF(f.first_seen,''), f.created_at) {age_order}, f.id"
     if sort == "deadline":
         return f"date(f.due_date) IS NULL, date(f.due_date) {direction}, {SEVERITY_RANK_SQL} DESC, f.id"
     if sort == "cvss":

@@ -451,6 +451,22 @@ def _create(payload: ScanCreate, *, approved_scope, proposal: bool) -> dict:
 
     targets = db.query("SELECT * FROM targets WHERE project_id = ? ORDER BY created_at",
                        (payload.project_id,))
+    azure = payload.scan_type == "cloud" and "azure_audit" in payload.tools
+    if azure:
+        from .credentials import validate_credential
+        supplied = payload.options.get("credential_ids", [])
+        single = payload.options.get("credential_id", "")
+        if not isinstance(supplied, list) or not all(isinstance(v, str) for v in supplied) or not isinstance(single, str):
+            raise ValueError("Invalid Azure credential selection")
+        ids = set(payload.credential_ids + supplied + ([single] if single else []))
+        if len(ids) != 1 or set(payload.tools) != {"azure_audit"} or payload.target_ids:
+            raise ValueError("Azure requires one project credential, no network targets and a separate run")
+        cid = next(iter(ids))
+        account = validate_credential(payload.project_id, cid)
+        if account["auth_type"] != "azure" or not account["has_passphrase"]:
+            raise ValueError("Select an Azure service principal")
+        targets = [{"id": cid, "kind": "subscription", "value": "azure:" + account["target"],
+                    "label": account["name"]}]
     if not targets:
         raise ValueError("project has no targets; add at least one target first")
     selected_ids = list(dict.fromkeys(payload.target_ids or [t["id"] for t in targets]))
@@ -476,6 +492,8 @@ def _create(payload: ScanCreate, *, approved_scope, proposal: bool) -> dict:
             raise ValueError(
                 f"tools outside the '{scan_type}' scan type: {', '.join(outside)}")
         tools = list(dict.fromkeys(requested))
+    elif scan_type == "cloud":
+        tools = ["aws_audit"]  # keep the original single-provider default
     elif scan_type != "vulnerability":
         # Audit types have a fixed default tool set; no profile fallback applies.
         tools = [t for t in config.SCAN_TYPES[scan_type]["tools"] if t in known]
@@ -487,8 +505,9 @@ def _create(payload: ScanCreate, *, approved_scope, proposal: bool) -> dict:
 
     options = sanitize_options(payload.options)
     enforce_policy(options, tools, payload.profile)
-    _validate_scan_scope([by_id[tid] for tid in selected_ids],
-                         int(options.get("max_hosts", config.MAX_HOSTS)))
+    if not azure:
+        _validate_scan_scope([by_id[tid] for tid in selected_ids],
+                             int(options.get("max_hosts", config.MAX_HOSTS)))
     supplied_options = payload.options or {}
     if payload.profile == "quick" and "port_profile" not in supplied_options:
         options["port_profile"] = "quick"
@@ -500,7 +519,7 @@ def _create(payload: ScanCreate, *, approved_scope, proposal: bool) -> dict:
     # One or more project credentials. Audit scans routinely need different
     # credential types (SSH for Linux, WinRM for Windows, AWS keys for cloud), so
     # the scan binds a set and each adapter picks the one matching its protocol.
-    requested_credentials = [str(item).strip() for item in (payload.credential_ids or [])
+    requested_credentials = [str(item).strip() for item in (payload.credential_ids or options.get("credential_ids") or [])
                              if str(item).strip()]
     if options.get("credential_id"):
         requested_credentials.insert(0, str(options["credential_id"]).strip())
@@ -510,7 +529,9 @@ def _create(payload: ScanCreate, *, approved_scope, proposal: bool) -> dict:
 
         for credential_id in credential_ids:
             try:
-                validate_credential(payload.project_id, credential_id)
+                meta = validate_credential(payload.project_id, credential_id)
+                if meta["auth_type"] == "azure" and not azure:
+                    raise ValueError("Azure credentials require an Azure cloud audit")
             except CredentialError as exc:
                 raise ValueError(f"credential: {exc}") from exc
         options["credential_ids"] = credential_ids

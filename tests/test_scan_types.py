@@ -39,7 +39,7 @@ def test_scan_types_are_declared_with_disjoint_tool_sets():
     vulnerability = set(config.SCAN_TYPES["vulnerability"]["tools"])
     infrastructure = set(config.SCAN_TYPES["infrastructure"]["tools"])
     cloud = set(config.SCAN_TYPES["cloud"]["tools"])
-    assert cloud == {"aws_audit"}
+    assert cloud == {"aws_audit", "azure_audit"}
     # Audit tooling never leaks into the vulnerability type and vice versa.
     assert not cloud & vulnerability
     assert {"linux_audit", "windows_audit"} <= infrastructure

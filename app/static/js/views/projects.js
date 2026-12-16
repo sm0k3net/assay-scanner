@@ -484,7 +484,7 @@ export async function projectView(ctx) {
         </tr>`).join("")}</tbody>
       </table></div>` : emptyState({
         title: "No credentials",
-        text: "Add an SSH credential for host inventory and audits, an AWS access key for cloud audits, or a web session header for authenticated web scanning.",
+        text: "Add an SSH credential for host inventory and audits, an AWS key or Azure service principal for cloud audits, or a web session header for authenticated web scanning.",
         iconName: "lock",
         actions: `<button class="btn btn-primary btn-sm" type="button" data-add-cred-inline>${icon("plus")}Add credential</button>`,
       })}
@@ -527,11 +527,11 @@ export async function projectView(ctx) {
       title: isEdit ? "Edit credential" : "Add credential",
       subtitle: isEdit
         ? "Update metadata or rotate the secret. Blank secret fields keep the stored value."
-        : "Secrets are encrypted at rest and never returned. SSH and AWS are read-only; Windows uses WinRM; web sessions drive authenticated scanning.",
+        : "Secrets are encrypted at rest and never returned. Use read-only AWS and Azure identities; Windows uses WinRM; web sessions drive authenticated scanning.",
       body: `<form id="cred-form" class="stack-sm">
         <div class="form-grid" style="gap:12px">
           <div class="field"><label for="cr-name">Name <span class="req">*</span></label><input class="input" id="cr-name" maxlength="120" placeholder="e.g. Linux fleet read-only" value="${esc(editing?.name || "")}"></div>
-          <div class="field"><label for="cr-auth">Authentication</label><select class="select" id="cr-auth"><option value="password">SSH password</option><option value="key">SSH private key</option><option value="windows">Windows (WinRM) password</option><option value="aws">AWS access key</option><option value="http">Web session (header / cookie / basic)</option></select></div>
+          <div class="field"><label for="cr-auth">Authentication</label><select class="select" id="cr-auth"><option value="password">SSH password</option><option value="key">SSH private key</option><option value="windows">Windows (WinRM) password</option><option value="aws">AWS access key</option><option value="azure">Azure service principal</option><option value="http">Web session (header / cookie / basic)</option></select></div>
           <div class="field"><label for="cr-user" id="cr-user-label">Username <span class="req">*</span></label><input class="input mono" id="cr-user" maxlength="120" autocomplete="username" placeholder="aegis-audit" value="${esc(editing?.username || "")}"></div>
           <div class="field"><label for="cr-port" id="cr-port-label">SSH port</label><input class="input" id="cr-port" type="number" min="1" max="65535" value="${esc(String(editing?.port || 22))}"></div>
           <div class="field full"><label for="cr-target" id="cr-target-label">Target host <span class="req">*</span></label><input class="input mono" id="cr-target" maxlength="255" placeholder="10.10.4.12 or app.example.com" value="${esc(editing?.target || "")}"></div>
@@ -552,32 +552,40 @@ export async function projectView(ctx) {
           const kind = auth.value;
           const isKey = kind === "key";
           const isAws = kind === "aws";
+          const azure = kind === "azure";
+          panel.querySelector("#cr-port").closest(".field").hidden = azure || isAws;
+          panel.querySelector("#cr-target").placeholder = azure ? "Subscription UUID" : isAws ? "Region" : "Target";
+          const advice = panel.querySelector(".banner-info .banner-text");
+          if (advice) advice.textContent = azure
+            ? "Use a dedicated Entra application with Security Reader on this subscription. Enter the client secret value. Create a new credential to change the identity."
+            : isAws ? "Use a dedicated read-only identity. Include the session token for temporary credentials."
+            : "Use an assessment identity with the minimum permissions needed.";
           const isHttp = kind === "http";
           const isWindows = kind === "windows";
           secretField.hidden = isKey;
           keyField.hidden = !isKey;
-          if (passphraseField) passphraseField.hidden = !(isKey || isAws);
+          if (passphraseField) passphraseField.hidden = !(isKey || isAws || azure);
           panel.querySelector("#cr-secret").required = !isKey;
           panel.querySelector("#cr-key").required = isKey;
-          panel.querySelector("#cr-user-label").textContent = isAws ? "Access key ID"
+          panel.querySelector("#cr-user-label").textContent = azure ? "Application (client) ID" : isAws ? "Access key ID"
             : isHttp ? "Header name or mode" : "Username";
-          panel.querySelector("#cr-user").placeholder = isAws ? "AKIA…"
+          panel.querySelector("#cr-user").placeholder = azure ? "Application UUID" : isAws ? "AKIA…"
             : isHttp ? "Authorization / Cookie / X-Api-Key / basic / bearer" : "aegis-audit";
-          panel.querySelector("#cr-secret-label").textContent = isAws ? "Secret access key"
+          panel.querySelector("#cr-secret-label").textContent = azure ? "Client secret value" : isAws ? "Secret access key"
             : isHttp ? "Header value or token"
             : isWindows ? "Windows password" : "Password";
           panel.querySelector("#cr-secret").placeholder = isEdit
             ? "Leave blank to keep the stored secret" : "Write-only — never displayed again";
-          panel.querySelector("#cr-passphrase-label").textContent = isAws
+          panel.querySelector("#cr-passphrase-label").textContent = azure ? "Directory (tenant) ID" : isAws
             ? "Session token (optional)" : "Key passphrase (optional)";
-          panel.querySelector("#cr-target-label").textContent = isAws ? "Region (optional)"
+          panel.querySelector("#cr-target-label").textContent = azure ? "Subscription ID" : isAws ? "Region (optional)"
             : isHttp ? "URL prefix (optional)" : "Target host";
           panel.querySelector("#cr-target").required = !(isAws || isHttp);
           panel.querySelector("#cr-port-label").textContent = isWindows ? "WinRM port"
             : isAws ? "Port" : isHttp ? "Port" : "SSH port";
           if (!isEdit) {
             panel.querySelector("#cr-port").value = isWindows ? "5985"
-              : isAws || isHttp ? "443" : "22";
+              : isAws || azure || isHttp ? "443" : "22";
           }
         };
         auth.addEventListener("change", sync);
@@ -599,6 +607,11 @@ export async function projectView(ctx) {
             port: Number(panel.querySelector("#cr-port").value) || 22,
           };
           const targetRequired = !(auth.value === "aws" || auth.value === "http");
+          if (auth.value === "azure" && !isEdit && !payload.passphrase) {
+            errorBox.hidden = false;
+            errorBox.textContent = "Enter the Directory (tenant) ID.";
+            return;
+          }
           if (!payload.name || !payload.username
               || (targetRequired && !payload.target)
               || (!isEdit && !secret)) {

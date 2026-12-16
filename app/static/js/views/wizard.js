@@ -42,8 +42,8 @@ const SCAN_TYPES = {
   },
   cloud: {
     label: "Cloud security audit",
-    hint: "Read-only cloud configuration review against a CIS baseline (AWS).",
-    tools: ["aws_audit"],
+    hint: "Read-only cloud configuration review against a CIS baseline for AWS or Azure.",
+    tools: ["aws_audit", "azure_audit"],
   },
 };
 
@@ -114,8 +114,6 @@ const DEFAULT_OPTIONS = {
   allow_peass: false,
   linpeas_script: "",
   winpeas_script: "",
-  aws_profile: "",
-  aws_region: "",
 };
 
 function initialState() {
@@ -203,7 +201,6 @@ function profileFor(tools) {
 const CREDENTIAL_GROUPS = [
   ["ssh", "Linux / SSH"],
   ["winrm", "Windows / WinRM"],
-  ["aws", "Cloud / AWS"],
   ["http", "Web session"],
 ];
 
@@ -227,6 +224,39 @@ function errorBanner(title) {
 }
 
 /* ------------------------------------------------------------------- step 1 */
+
+function azureScope() {
+  return state.scanType === "cloud" && state.tools.has("azure_audit");
+}
+
+function cloudSetup() {
+  const azure = azureScope();
+  const provider = azure ? "azure" : "aws";
+  const credentials = state.credentials.filter(c => c.auth_type === provider);
+  return `<section class="cloud-setup">
+    <div class="cloud-choice" aria-label="Cloud provider">
+      ${[["aws","Amazon Web Services","Account configuration"],["azure","Microsoft Azure","Subscription compliance"]].map(([id,title,scope]) =>
+        `<button type="button" data-cloud="${id}" aria-pressed="${provider===id}"><b>${title}</b><span>${scope}</span></button>`).join("")}
+    </div>
+    <div class="case-card"><div class="case-heading"><strong>${azure ? "Azure" : "AWS"} connection guide</strong><span>Read only</span></div>
+      <ol>${azure ? `<li>Enable the CIS Azure Foundations standard under Defender for Cloud → Regulatory compliance. Allow time for policies to evaluate.</li>
+        <li>Register an application in Microsoft Entra ID. Assign its service principal Security Reader at the intended subscription.</li>
+        <li>Save the tenant, application and subscription IDs with the client secret value in project credentials. Select it below.</li>` :
+        `<li>Use a dedicated read-only IAM identity for the authorized account. Review the permissions in the AWS audit guide.</li>
+        <li>Save the access key ID and secret in project credentials. For temporary keys include the session token. Set a region if required.</li>
+        <li>Select the AWS credential and the project scope below. AWS checks cover the credential’s account. Project hosts are not probed.</li>`}
+      </ol>
+      <div class="row wrap"><a target="_blank" rel="noopener" href="#/projects/${encodeURIComponent(state.projectId)}?tab=credentials">Manage credentials ↗</a>
+        <button type="button" class="btn btn-ghost btn-sm" data-reload-cloud>Reload credentials</button>
+        <a target="_blank" rel="noopener" href="https://github.com/sm0k3net/assay-scanner/blob/main/docs/${azure ? "AZURE" : "AWS"}-AUDIT.md">Audit guide ↗</a></div>
+      <label class="field mt-16">Project credential<select class="select" id="cloud-credential">
+        <option value="">Select ${azure ? "an Azure service principal" : "an AWS key"}…</option>
+        ${credentials.map(c=>`<option value="${esc(c.id)}" ${state.options.credential_id===c.id?"selected":""}>${esc(c.name)} · ${esc(c.target||"Default region")}</option>`).join("")}
+      </select></label>
+      <p class="hint" role="status">${esc(state.credentialsError || (credentials.length ? "Confirm the provider scope before approval." : "No matching credentials yet. Add one, then reload."))}</p>
+    </div>
+  </section>`;
+}
 
 function stepScope() {
   const hint = state.project
@@ -259,6 +289,8 @@ function stepScope() {
       </div>
     </div>
 
+    ${state.scanType==="cloud" ? cloudSetup() : ""}
+    <div ${azureScope() ? "hidden" : ""}>
     <div class="row-between mt-24 mb-8">
       <div><h2 class="card-title">Targets</h2><p class="hint">${esc(hint)}</p></div>
       <div class="input-wrap" style="width:220px;max-width:100%"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg><input class="input input-sm" id="target-filter" type="search" placeholder="Filter targets…" aria-label="Filter targets" ${state.targets.length ? "" : "disabled"}></div>
@@ -287,12 +319,12 @@ function stepScope() {
                   <span class="mono" title="${esc(target.value)}">${esc(target.value)}</span>
                   <span class="target-label">${esc(target.label || "")}</span>
                 </label>`).join("")}</div>`}
-    </div>
+    </div></div>
   </div>
   <div class="wizard-foot">
-    <span class="hint">${state.selected.size ? `${fmtNumber(state.selected.size)} targets selected` : "At least one target is required."}</span>
+    <span class="hint">${azureScope() ? "One subscription per audit" : state.selected.size ? `${fmtNumber(state.selected.size)} targets selected` : "At least one target is required."}</span>
     <a class="btn btn-ghost" href="#/scans">Cancel</a>
-    <button class="btn btn-primary" type="button" data-action="next" ${state.selected.size ? "" : "disabled"}>Continue ${icon("arrowRight")}</button>
+    <button class="btn btn-primary" type="button" data-action="next" ${(azureScope() || state.selected.size) && (state.scanType!=="cloud" || state.options.credential_id) ? "" : "disabled"}>Continue ${icon("arrowRight")}</button>
   </div>`;
 }
 
@@ -322,6 +354,18 @@ function toolRow(tool) {
 }
 
 function stepConfigure() {
+  if (state.scanType === "cloud") {
+    const tool = state.catalog.find(t=>state.tools.has(t.name));
+    return `<div class="wizard-body">${errorBanner("Configuration issue")}
+      <h2 class="wizard-title">${esc(tool?.label || "Cloud audit")}</h2>
+      <p class="wizard-sub">${esc(tool?.description)}</p>
+      <div class="case-card mt-16"><b>Assessment coverage</b><p>${azureScope()
+        ? "Assay reads controls and assessments for assigned CIS Azure Foundations versions in Defender for Cloud. Manual, skipped and unavailable evidence stays visible. This does not certify the subscription."
+        : "Assay reads the AWS account and regional services using the selected credential. Review missing permissions and incomplete coverage after the run."}</p>
+        <span class="chip">${tool?.available ? "Adapter ready · access verified during run" : "Adapter unavailable"}</span></div></div>
+      <div class="wizard-foot"><button class="btn btn-ghost" data-action="back">Back</button>
+      <button class="btn btn-primary" data-action="next" ${tool?.available ? "" : "disabled"}>Review scope</button></div>`;
+  }
   const baselineOnly = ["quick", "standard"].includes(state.profile);
   const enabled = state.tools.size;
   const intrusive = intrusiveTools();
@@ -383,8 +427,6 @@ function stepConfigure() {
           </div>
           <div class="field"><label for="opt-linpeas">LinPEAS script path</label><input class="input mono" id="opt-linpeas" data-opt="linpeas_script" value="${esc(options.linpeas_script)}" placeholder="~/peass/linpeas.sh"></div>
           <div class="field"><label for="opt-winpeas">WinPEAS script path</label><input class="input mono" id="opt-winpeas" data-opt="winpeas_script" value="${esc(options.winpeas_script)}" placeholder="~/peass/winpeas.bat"></div>
-          <div class="field"><label for="opt-aws-profile">AWS profile <span class="hint" style="font-weight:400">optional</span></label><input class="input mono" id="opt-aws-profile" data-opt="aws_profile" value="${esc(options.aws_profile)}" placeholder="default"><span class="hint">Only used by the AWS cloud audit tool when no Cloud/AWS credential is selected above. A project credential always takes precedence.</span></div>
-          <div class="field"><label for="opt-aws-region">AWS region <span class="hint" style="font-weight:400">optional</span></label><input class="input mono" id="opt-aws-region" data-opt="aws_region" value="${esc(options.aws_region)}" placeholder="eu-central-1"><span class="hint">Empty = every enabled region is discovered and audited. Set a comma list (e.g. us-east-1,eu-west-1) to bound the run.</span></div>
         </div>
 
         <div class="divider mt-16 mb-16"></div>
@@ -461,7 +503,7 @@ function stepConfigure() {
             <span class="hint">${state.credentialsError
               ? esc(state.credentialsError)
               : state.credentials.length
-                ? "Each tool uses only the credential of its own transport: SSH for Linux, WinRM for Windows, AWS keys for cloud, header/cookie for web. Secrets are write-only."
+                ? "Each tool uses only the credential of its own transport: SSH for Linux, WinRM for Windows, header/cookie for web. Secrets are write-only."
                 : `No credentials stored for this project. <a href="#/projects/${esc(state.projectId)}?tab=credentials">Add credentials</a> to enable authenticated assessment.`}</span>
           </div>
         </div>
@@ -481,6 +523,7 @@ function stepConfigure() {
 /* ------------------------------------------------------------------- step 3 */
 
 function optionChips() {
+  if (state.scanType === "cloud") return '<span class="chip">Read-only cloud configuration</span>';
   const o = state.options;
   const chips = [
     `${fmtNumber(o.max_hosts)} max hosts`,
@@ -497,7 +540,7 @@ function optionChips() {
 }
 
 function stepAuthorize() {
-  const targets = selectedTargets();
+  const targets = azureScope() ? [{kind:"subscription",value:state.credentials.find(c=>c.id===state.options.credential_id)?.target}] : selectedTargets();
   const tools = availableTools();
   const intrusive = intrusiveTools();
   const boundIds = Array.isArray(state.options.credential_ids) ? state.options.credential_ids : [];
@@ -601,10 +644,12 @@ async function loadProject(projectId) {
 }
 
 function setStep(next) {
+  state.auth.confirmed = false;
   state.error = "";
   if (next === 2) {
     if (!state.projectId) state.error = "Select a project.";
-    else if (!state.selected.size) state.error = "Select at least one target.";
+    else if (state.scanType==="cloud" && !state.options.credential_id) state.error="Select a cloud credential.";
+    else if (!azureScope() && !state.selected.size) state.error = "Select at least one target.";
     if (state.error) { render(); return; }
   }
   if (next === 3) {
@@ -655,15 +700,13 @@ function buildOptions() {
     linpeas_script: String(o.linpeas_script || "").trim(),
     winpeas_allow_peass: Boolean(o.allow_peass),
     winpeas_script: String(o.winpeas_script || "").trim(),
-    aws_audit_profile: String(o.aws_profile || "").trim(),
-    aws_audit_region: String(o.aws_region || "").trim(),
   };
 }
 
 async function launchScan() {
   if (state.submitting) return;
   if (!state.auth.confirmed) { state.error = "Authorization confirmation is required."; render(); return; }
-  if (!state.selected.size) { state.error = "Select at least one target."; state.step = 1; render(); return; }
+  if (!azureScope() && !state.selected.size) { state.error = "Select at least one target."; state.step = 1; render(); return; }
   if (!state.tools.size) { state.error = "Select at least one tool."; state.step = 2; render(); return; }
   state.submitting = true;
   state.error = "";
@@ -674,9 +717,10 @@ async function launchScan() {
       name: state.name.trim() || undefined,
       profile: state.profile,
       scan_type: state.scanType,
-      target_ids: [...state.selected],
+      target_ids: azureScope() ? [] : [...state.selected],
+      credential_ids: state.options.credential_ids,
       tools: [...state.tools],
-      options: buildOptions(),
+      options: state.scanType === "cloud" ? {} : buildOptions(),
       authorization: { confirmed: true, note: state.auth.note.trim() },
     });
     toast(`Scan queued${scan?.name ? `: ${scan.name}` : ""}`, "success");
@@ -764,6 +808,16 @@ export async function wizardView(ctx) {
   if (advanced) advanced.addEventListener("toggle", () => { state.advancedOpen = advanced.open; });
 
   root.addEventListener("click", (event) => {
+    const provider = event.target.closest("[data-cloud]");
+    if (provider) {
+      state.tools = new Set([provider.dataset.cloud + "_audit"]);
+      state.options.credential_id = "";
+      state.options.credential_ids = [];
+      state.auth.confirmed = false;
+      render({preserveScroll:true});
+      return;
+    }
+    if (event.target.closest("[data-reload-cloud]")) { loadProject(state.projectId); return; }
     const action = event.target.closest("[data-action]");
     if (action) {
       const kind = action.dataset.action;
@@ -788,9 +842,19 @@ export async function wizardView(ctx) {
 
   root.addEventListener("change", (event) => {
     const target = event.target;
+    if (target.id === "cloud-credential") {
+      state.options.credential_id = target.value;
+      state.options.credential_ids = target.value ? [target.value] : [];
+      state.auth.confirmed = false;
+      render({preserveScroll:true});
+      return;
+    }
     if (target.id === "wz-type") {
+      state.options.credential_id = "";
+      state.options.credential_ids = [];
+      state.auth.confirmed = false;
       state.scanType = SCAN_TYPES[target.value] ? target.value : "vulnerability";
-      state.tools = new Set(defaultToolsForType());
+      state.tools = new Set(state.scanType === "cloud" ? ["aws_audit"] : defaultToolsForType());
       state.profile = profileFor(state.tools);
       render({ preserveScroll: true });
       return;

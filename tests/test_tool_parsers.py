@@ -342,7 +342,7 @@ def test_registry_discovers_all_adapters():
     assert set(tool_names()) == {
         "nmap", "nmap_vuln", "nuclei", "searchsploit", "zap", "ffuf", "wapiti",
         "sqlmap", "hydra", "subfinder", "amass", "whatweb", "nikto", "ssh_inventory",
-        "linux_audit", "aws_audit", "windows_audit", "linpeas", "winpeas",
+        "linux_audit", "aws_audit", "azure_audit", "windows_audit", "linpeas", "winpeas",
         "dnsx", "naabu", "param_fuzz",
     }
 

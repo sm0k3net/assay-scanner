@@ -94,10 +94,11 @@ export async function settingsView(ctx) {
   ctx.setCrumb([{ label: "Settings" }]);
   outlet.innerHTML = `<div class="page-head"><div><h1 class="page-title">Settings</h1><p class="page-sub">Executor, tooling and runtime configuration.</p></div></div>${skeletonPage({ kpis: 0, cards: 2, rows: 6 })}`;
 
-  const [statusResult, legacyResult, healthResult] = await Promise.allSettled([
+  const [statusResult, legacyResult, healthResult, mcpResult] = await Promise.allSettled([
     api.status({ signal: ctx.signal }),
     api.system({ signal: ctx.signal }),
     api.health({ signal: ctx.signal }),
+    api.request("/mcp/reference",{signal:ctx.signal}),
   ]);
   if (ctx.signal.aborted) return;
   if (statusResult.status === "rejected" && legacyResult.status === "rejected") {
@@ -110,6 +111,7 @@ export async function settingsView(ctx) {
   const status = statusResult.status === "fulfilled" ? statusResult.value : null;
   const legacy = legacyResult.status === "fulfilled" ? legacyResult.value : null;
   const health = healthResult.status === "fulfilled" ? healthResult.value : null;
+  const mcp = mcpResult.value;
   const data = pickData(status, legacy);
   const tools = data.tools;
   const available = data.executor.tools_ready;
@@ -138,6 +140,7 @@ export async function settingsView(ctx) {
     <button data-section="display">Console</button><button data-section="runtime">Execution &amp; scheduling</button>
     <button data-section="security">Security &amp; data</button><button data-section="integrations">Tools &amp; API</button>
   </nav>
+  <div class="settings-context" role="status"></div>
   <section class="card" data-settings="display">
     <div class="card-head"><div><h2 class="card-title">Console preferences</h2><p class="card-sub">Saved in this browser. These controls only change how you view the workspace.</p></div></div>
     <form class="card-body" id="display-form">
@@ -192,6 +195,15 @@ export async function settingsView(ctx) {
         </div>
       </section>
 
+      <section class="card review-panel" data-settings="integrations">
+        <div class="case-heading"><strong>Agent access</strong><a href="#/mcp">MCP reference →</a></div>
+        <div class="case-metrics">
+          <div><span>Dedicated read key</span><strong>${mcp ? mcp.read_configured ? "Configured" : "Unset" : "Unknown"}</strong></div>
+          <div><span>Scan proposals</span><strong>${mcp ? mcp.write_enabled ? "Enabled" : "Disabled" : "Unknown"}</strong></div>
+        </div>
+        <p class="muted">Configure keys in the server environment. Proposals require an operator’s approval.</p>
+        <a class="btn btn-ghost btn-sm" href="#/scans?status=pending_approval">Review pending requests</a>
+      </section>
       <section class="card" data-settings="integrations">
         <div class="card-head"><div><h2 class="card-title">Tool health</h2><p class="card-sub">Detected by the executor; versions are sanitized</p></div><span class="chip chip-mono">${fmtNumber(available)}/${fmtNumber(tools.length)} ready</span></div>
         ${toolRows(tools)}
@@ -285,22 +297,39 @@ export async function settingsView(ctx) {
     for(const [k,v] of Object.entries(values)) display.elements.namedItem(k).value=v;
   }
   showValues(preferences());
-  display.onchange=()=>{message.textContent="Unsaved preferences";};
-  outlet.querySelector("#display-reset").onclick=()=>{showValues(defaults);message.textContent="Save to apply defaults";};
+  const saveDisplay=display.querySelector(".btn-primary");
+  saveDisplay.disabled=true;
+  display.onchange=()=>{
+    const current=preferences();
+    saveDisplay.disabled=Object.entries(Object.fromEntries(new FormData(display))).every(([k,v])=>String(current[k])===v);
+    message.textContent=saveDisplay.disabled?"No pending changes":"Unsaved preferences";
+  };
+  outlet.querySelector("#display-reset").onclick=()=>{showValues(defaults);display.onchange();};
   display.onsubmit=e=>{
     e.preventDefault();
-    try {savePreferences(Object.fromEntries(new FormData(display)));message.textContent="Preferences saved";}
+    try {savePreferences(Object.fromEntries(new FormData(display)));message.textContent="Preferences saved";saveDisplay.disabled=true;}
     catch {message.textContent="Browser storage is unavailable.";}
   };
   const groups=outlet.querySelectorAll("[data-section]");
   const panels=outlet.querySelectorAll("[data-settings]");
+  const help = {
+    display:"Local to this browser · Save to apply your preferences.",
+    runtime:"Instance settings · Executor changes apply to future assessments.",
+    security:"Read-only · Review safeguards, storage and access requirements.",
+    integrations:"Instance integrations · Check agent access, adapters and intelligence feeds."
+  };
   function selectSection(name) {
+    if (!Object.hasOwn(help,name)) name="display";
+    outlet.querySelector(".settings-context").textContent=help[name];
+    const url = new URL(location.href);
+    url.hash = "/settings?section=" + name;
+    history.replaceState(history.state,"",url);
     for(const button of groups) button.setAttribute("aria-pressed",String(button.dataset.section===name));
     for(const panel of panels) panel.hidden=panel.dataset.settings!==name;
     outlet.querySelector(".settings-content").hidden=name==="display";
   }
   for(const btn of groups) btn.onclick=()=>selectSection(btn.dataset.section);
-  selectSection("display");
+  selectSection(ctx.query.get("section"));
 
   const form = outlet.querySelector("#executor-form");
   const modeSelect = outlet.querySelector("#executor-mode");

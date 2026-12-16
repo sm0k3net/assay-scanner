@@ -141,8 +141,8 @@ export async function assetsView(ctx) {
       <p class="page-sub" id="a-sub">Select a project to review inventory changes and manage internal and external feeds.</p>
     </div>
     <div class="page-actions">
-      <a class="btn btn-ghost" href="#/topology?project=${esc(state.project || "")}">${icon("network")}Topology</a>
-      <a class="btn btn-ghost" href="${api.findingsExportUrl({})}" download>${icon("download")}Export findings</a>
+      <a class="btn btn-ghost" id="asset-map" href="#/topology?project=${esc(state.project || "")}">${icon("network")}Topology</a>
+      <a class="btn btn-ghost" id="asset-export" href="${api.findingsExportUrl({})}" download>${icon("download")}Export findings</a>
       <a class="btn btn-primary" href="#/scans/new">${icon("play")}Scan assets</a>
     </div>
   </div>
@@ -179,6 +179,7 @@ export async function assetsView(ctx) {
     </div>
   </div>
 
+  <div id="asset-overview" class="case-metrics mb-16" aria-label="Filtered asset totals"></div>
   <div id="a-feed"></div>
   <div id="a-monitor"></div>
   <div id="a-table">${skeletonTable(8)}</div>`;
@@ -256,12 +257,13 @@ export async function assetsView(ctx) {
                 <div class="os-cell"><div class="os-name truncate">${esc(os.label)}</div>
                 <div class="os-version">${asset.eol ? eolBadge(true) : esc(asset.os_accuracy ? `${asset.os_accuracy}% match` : [os.family,asset.os_source==="management"?"Management":asset.os_source?.startsWith("feed:")?"Feed":""].filter(Boolean).join(" · "))}</div></div>
               </td>
-              <td data-label="Services">${endpoints(asset)}</td>
-              <td data-label="Findings"><div class="row wrap" style="gap:4px">${severityMini(asset.severity)}</div><div class="tiny faint mt-4">${fmtNumber(asset.finding_count)} total</div></td>
+              <td data-label="Services">${endpoints(asset)}
+                <a class="asset-map-link" href="#/topology?project=${encodeURIComponent(asset.project_id)}&amp;node=asset:${encodeURIComponent(asset.id)}">${icon("network")}View connections</a></td>
+              <td data-label="Findings"><div class="row wrap" style="gap:4px">${severityMini(asset.severity)}</div><div class="tiny mt-4"><a href="#/findings?asset=${encodeURIComponent(asset.id)}&status=all">${fmtNumber(asset.finding_count)} findings →</a></div></td>
               <td data-label="Risk">${riskPill(risk)}</td>
               <td data-label="Exposure">${exposureChip(asset.exposure)}</td>
               <td data-label="Owner">${ownerCell(asset.owner)}<div class="tiny faint" style="margin-top:3px;text-transform:capitalize">${esc(asset.criticality)}</div></td>
-              <td data-label="Last seen" class="muted nowrap">${asset.last_seen ? timeAgo(asset.last_seen) : "—"}</td>
+              <td data-label="Last seen" class="muted nowrap">${asset.last_seen ? timeAgo(asset.last_seen) : "—"}<div class="cell-sub">${esc(asset.source || "Unknown source")}</div></td>
               <td class="stack-actions" data-label="">
                 <div class="row-actions">
                   <button class="icon-btn sm" type="button" data-inspect="${esc(asset.id)}" title="Inspect asset" aria-label="Inspect ${esc(asset.host)}">${icon("eye")}</button>
@@ -341,6 +343,10 @@ export async function assetsView(ctx) {
     controller = new AbortController();
     mountMonitoring(outlet.querySelector("#a-feed"),state.project,AbortSignal.any([controller.signal,ctx.signal]),load);
     monitorInventory(outlet.querySelector("#a-monitor"), state.project, AbortSignal.any([controller.signal, ctx.signal]));
+    outlet.querySelector("#asset-map").href="#/topology?project="+encodeURIComponent(state.project);
+    outlet.querySelector("#asset-export").href=api.findingsExportUrl({project_id:state.project || undefined});
+    outlet.querySelector("#asset-export").textContent=state.project ? "Export project findings" : "Export all findings";
+    outlet.querySelector("#asset-overview").replaceChildren();
     tableEl.innerHTML = skeletonTable(8);
     outlet.querySelector("#a-count").textContent = "Loading assets…";
     try {
@@ -353,6 +359,10 @@ export async function assetsView(ctx) {
         limit: state.limit,
         offset: state.offset,
       }, { signal: controller.signal });
+      if (data.summary) {
+        const totals = [["Assets",data.total],["External",data.summary.external],["Unassigned",data.summary.unassigned],["OS unknown",data.summary.unknown_os]];
+        outlet.querySelector("#asset-overview").innerHTML=totals.map(([key,n])=>`<div><span>${esc(key)}</span><strong>${fmtNumber(n)}</strong></div>`).join("");
+      }
       items = (data?.items || []).map(normalizeAsset);
       total = Number(data?.total ?? items.length);
       if(!items.length && state.offset){persist();return load();}

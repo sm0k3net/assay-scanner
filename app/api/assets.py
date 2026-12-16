@@ -239,7 +239,11 @@ def list_assets(project_id: str | None = None, q: str | None = None,
     offset = max(0, int(offset or 0))
     conditions = _conditions(project_id, q, os_family, criticality, exposure)
     clause, params = db.build_where(conditions)
-    total_row = db.query_one(f"SELECT COUNT(*) AS c FROM {_CURRENT} {clause}", params)
+    total_row = db.query_one(f"""SELECT COUNT(*) AS c,
+        COUNT(CASE WHEN lower(a.exposure)='external' THEN 1 END) AS external,
+        COUNT(CASE WHEN trim(coalesce(a.owner,''))='' THEN 1 END) AS unassigned,
+        COUNT(CASE WHEN ({_FAMILY}) IN ('unknown','') THEN 1 END) AS unknown_os
+        FROM {_CURRENT} {clause}""", params)
     total = int(total_row["c"]) if total_row else 0
     rows = db.query(f"{_CURRENT_SELECT} {clause} "
                     f"ORDER BY a.last_seen DESC, a.host COLLATE NOCASE, a.id "
@@ -261,7 +265,7 @@ def list_assets(project_id: str | None = None, q: str | None = None,
             monitoring.merge_services(services, extra.get(asset["id"], {}))
             asset.update(service_count=len(services), service_preview=services[:4])
     return {"items": items, "total": total, "limit": limit, "offset": offset,
-            "facets": facets(conditions)}
+            "facets": facets(conditions), "summary": {k: v for k, v in total_row.items() if k != "c"}}
 
 
 @router.get("/assets/{asset_id}")
