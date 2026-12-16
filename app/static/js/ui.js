@@ -23,7 +23,7 @@ export const CONFIDENCES = ["confirmed", "likely", "informational"];
 export const CONFIDENCE_LABEL = { confirmed: "Confirmed", likely: "Likely", informational: "Informational" };
 export const CONFIDENCE_COLOR = { confirmed: "#16a34a", likely: "#d97706", informational: "#64748b" };
 export const STATUS_LABEL = {
-  queued: "Queued", running: "Running", completed: "Completed", done: "Done",
+  pending_approval: "Awaiting approval", queued: "Queued", running: "Running", completed: "Completed", done: "Done",
   failed: "Failed", error: "Error", cancelled: "Cancelled", pending: "Pending",
   skipped: "Skipped", paused: "Paused", active: "Active", archived: "Archived",
   open: "Open", confirmed: "Confirmed", false_positive: "False positive", accepted: "Accepted",

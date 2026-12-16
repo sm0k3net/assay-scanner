@@ -2480,3 +2480,40 @@ html[data-motion=reduced] *,html[data-motion=reduced] *::before,html[data-motion
 #f-dates button:is(:enabled:hover,[aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--teal)}
 #f-dates b {margin-left:5px}
 .cell-sub.due-late {color:#ba2848;font-weight:600}
+
+/* Review and protocol reference share a compact, keyboard-first layout. */
+.review-panel { padding:clamp(16px, 2vw, 28px); overflow-wrap:anywhere; line-height:1.55; }
+.reference-head { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:center; }
+.reference-head .input { width:min(100%, 420px); }
+.reference-grid, .mcp-example { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px; margin:18px 0; }
+.reference-grid > div { padding:16px; background:var(--surface-2); border:1px solid var(--border); border-radius:12px; }
+.reference-grid p { margin:6px 0; font-family:monospace; }
+.review-panel summary, .mcp-list summary { cursor:pointer; font-weight:600; }
+.mcp-list details + details { border-top:1px solid var(--border); }
+.mcp-list summary { display:grid; grid-template-columns:86px minmax(180px, 1fr) 2fr auto; align-items:center; padding:16px 20px; gap:12px; }
+.mcp-list summary::after { content:"+"; font-size:18px; color:var(--primary); }
+.mcp-list details[open] summary::after { content:"−"; }
+.mcp-list summary:hover, .mcp-list details[open] summary { background:var(--surface-2); }
+.mcp-list summary .chip { justify-self:start; }
+.mcp-list summary .muted { font-weight:400; }
+.mcp-example { padding:0 20px; line-height:1.65; overflow-wrap:anywhere; }
+.mcp-example pre, .review-panel pre { margin:12px 0; border-radius:10px; padding:16px; background:#12233e; color:#e5f1ff; max-height:340px; white-space:pre-wrap; overflow:auto; }
+.status-pending_approval { color:#87400b; background:#fff6d9; border-color:#f1cf90; }
+.step-note { display:block; overflow-wrap:anywhere; white-space:normal; color:var(--text); }
+:is(.btn, .icon-btn, .scan-counter, summary, .nav-item):focus-visible { outline:3px solid var(--primary); outline-offset:-3px; }
+.btn:disabled { cursor:not-allowed; opacity:.62; transform:none; }
+.btn[aria-busy=true] { cursor:progress; }
+@media (prefers-reduced-motion:no-preference) {
+  .btn, .icon-btn, .scan-counter { transition:transform .14s ease, background-color .14s ease, box-shadow .14s ease; }
+  .btn:enabled:active, .icon-btn:enabled:active, .scan-counter:active { transform:scale(.97); }
+  .mcp-list details[open] .mcp-example, .review-panel, .review-panel details[open] pre { animation:review-in .18s ease-out both; }
+  @keyframes review-in { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:none; } }
+}
+@media (max-width:760px) {
+  .reference-grid, .mcp-example { grid-template-columns:minmax(0,1fr); }
+  .mcp-list summary { grid-template-columns:minmax(0,1fr) auto; gap:7px; padding:14px; overflow-wrap:anywhere; }
+  .mcp-list summary .muted, .mcp-list summary code { grid-column:1/-1; }
+  .mcp-list summary::after { grid-area:1/2; }
+  .review-panel .btn { min-height:44px; }
+}
+.tone-pending_approval { --series:#ad640d; }

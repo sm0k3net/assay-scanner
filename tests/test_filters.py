@@ -276,7 +276,7 @@ def test_scan_filters_and_facets(client):
     assert payload["total"] == 2
     assert {item["id"] for item in payload["items"]} == {SCAN_A, SCAN_B}
     assert all("confidence" in item for item in payload["items"])
-    assert payload["facets"]["status"] == {"queued": 0, "running": 0, "completed": 1,
+    assert payload["facets"]["status"] == {"pending_approval": 0, "queued": 0, "running": 0, "completed": 1,
                                            "failed": 1, "partial": 0, "cancelled": 0}
     assert payload["facets"]["profile"] == {"quick": 1, "standard": 1, "deep": 0,
                                             "custom": 0}

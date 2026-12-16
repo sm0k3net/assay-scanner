@@ -19,8 +19,8 @@ const PROFILES = {
   },
   deep: {
     label: "Deep",
-    description: "Everything, including credential checks. Intrusive — authorized targets only.",
-    tools: ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap", "hydra"],
+    description: "Extended web and network assessment. Intrusive — authorized targets only.",
+    tools: ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap"],
   },
   custom: { label: "Custom", description: "Pick exactly the tools you need from the catalog.", tools: [] },
 };
@@ -32,7 +32,7 @@ const SCAN_TYPES = {
     hint: "Network and web assessment: discovery, CVEs, templates, safe web tests.",
     tools: ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu", "whatweb",
             "ffuf", "nuclei", "nikto", "zap", "searchsploit", "param_fuzz", "wapiti",
-            "sqlmap", "hydra"],
+            "sqlmap"],
   },
   infrastructure: {
     label: "Infrastructure security audit",
@@ -73,7 +73,6 @@ const FALLBACK_TOOLS = [
   { name: "ssh_inventory", label: "SSH inventory", phase: "vulnerability-analysis", available: true, binary: "ssh_inventory", description: "Read-only credentialed package and OS inventory." },
   { name: "zap", label: "ZAP", phase: "vulnerability-analysis", available: true, binary: "zap.sh", description: "Baseline web application scan." },
   { name: "sqlmap", label: "sqlmap", phase: "verification-exploitation", available: true, binary: "sqlmap", description: "SQL injection verification.", intrusive: true },
-  { name: "hydra", label: "Hydra", phase: "verification-exploitation", available: true, binary: "hydra", description: "Credential-strength checks. Requires double opt-in.", intrusive: true },
 ];
 
 const NUCLEI_SEVERITIES = [
@@ -110,8 +109,6 @@ const DEFAULT_OPTIONS = {
   sqlmap_level: 1,
   sqlmap_risk: 1,
   sqlmap_forms: true,
-  hydra_allow_bruteforce: false,
-  hydra_acknowledge: false,
   credential_ids: [],
   credential_id: "",
   allow_peass: false,
@@ -325,6 +322,7 @@ function toolRow(tool) {
 }
 
 function stepConfigure() {
+  const baselineOnly = ["quick", "standard"].includes(state.profile);
   const enabled = state.tools.size;
   const intrusive = intrusiveTools();
   const options = state.options;
@@ -343,7 +341,7 @@ function stepConfigure() {
           <span class="profile-tools">${profile.tools.length ? `${profile.tools.length} tools` : "Manual selection"}</span>
         </button>`).join("")}
     </div>
-    ${intrusive.length ? `<div class="banner banner-warn mt-16">${icon("alert")}<div class="banner-body"><div class="banner-title">Intrusive tooling enabled</div><div class="banner-text">${intrusive.map((tool) => esc(tool.label || tool.name)).join(" and ")} ${intrusive.length === 1 ? "is" : "are"} intrusive and can attempt exploitation or credential checks. Confirm written authorization covers this activity.</div></div></div>` : ""}
+    ${intrusive.length ? `<div class="banner banner-warn mt-16">${icon("alert")}<div class="banner-body"><div class="banner-title">Intrusive tooling enabled</div><div class="banner-text">${intrusive.map((tool) => esc(tool.label || tool.name)).join(" and ")} ${intrusive.length === 1 ? "is" : "are"} intrusive . Confirm written authorization covers this activity.</div></div></div>` : ""}
 
     <div class="row-between mt-24 mb-8"><h2 class="card-title">Tools by PTES phase</h2><span class="hint">Availability is resolved from the executor.</span></div>
     ${PHASES.map(([phase, label, phaseIcon]) => {
@@ -426,10 +424,10 @@ function stepConfigure() {
         <p class="detail-label">Web application · ZAP</p>
         <div class="form-grid">
           <div class="field"><label for="opt-zap-mode">ZAP mode</label>
-            <select class="select" id="opt-zap-mode" data-opt="zap_mode">
-              <option value="baseline" ${options.zap_mode !== "active" ? "selected" : ""}>Baseline — passive alerts (recommended)</option>
-              <option value="baseline+active" ${options.zap_mode === "baseline+active" ? "selected" : ""}>Baseline + active — 90s baseline, then full scan (intrusive)</option>
-              <option value="active" ${options.zap_mode === "active" ? "selected" : ""}>Active — full scan only (intrusive, authorized targets only)</option>
+            <select class="select" id="opt-zap-mode" data-opt="zap_mode" ${baselineOnly ? "disabled" : ""}>
+              <option value="baseline" ${baselineOnly || options.zap_mode === "baseline" ? "selected" : ""}>Baseline — passive alerts (recommended)</option>
+              ${baselineOnly ? "" : `<option value="baseline+active" ${options.zap_mode === "baseline+active" ? "selected" : ""}>Baseline + active — authorized targets only</option>
+              <option value="active" ${options.zap_mode === "active" ? "selected" : ""}>Active — authorized targets only</option>`}
             </select>
             <span class="hint">Active passes require <span class="mono">zap-full-scan.py</span>; the current container can always run the baseline. Leave baseline for routine assessment.</span>
           </div>
@@ -447,8 +445,8 @@ function stepConfigure() {
         <div class="divider mt-16 mb-16"></div>
         <p class="detail-label">SQL injection · sqlmap</p>
         <div class="form-grid">
-          <div class="field"><label for="opt-sqlmap-level">Level</label><select class="select" id="opt-sqlmap-level" data-opt="sqlmap_level">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${Number(options.sqlmap_level) === n ? "selected" : ""}>${n}${n === 1 ? " — minimal" : n === 5 ? " — exhaustive" : ""}</option>`).join("")}</select></div>
-          <div class="field"><label for="opt-sqlmap-risk">Risk</label><select class="select" id="opt-sqlmap-risk" data-opt="sqlmap_risk">${[1, 2, 3].map((n) => `<option value="${n}" ${Number(options.sqlmap_risk) === n ? "selected" : ""}>${n}${n === 1 ? " — safe" : n === 3 ? " — dangerous" : ""}</option>`).join("")}</select></div>
+          <div class="field"><label for="opt-sqlmap-level">Level</label><select class="select" id="opt-sqlmap-level" data-opt="sqlmap_level">${[1, 2].map((n) => `<option value="${n}" ${Number(options.sqlmap_level) === n ? "selected" : ""}>${n}${n === 1 ? " — minimal" : n === 5 ? " — exhaustive" : ""}</option>`).join("")}</select></div>
+          <div class="field"><label for="opt-sqlmap-risk">Risk</label><select class="select" id="opt-sqlmap-risk" data-opt="sqlmap_risk">${[1].map((n) => `<option value="${n}" ${Number(options.sqlmap_risk) === n ? "selected" : ""}>${n}${n === 1 ? " — safe" : n === 3 ? " — dangerous" : ""}</option>`).join("")}</select></div>
           <div class="field full"><label class="check"><input type="checkbox" data-opt="sqlmap_forms" ${options.sqlmap_forms ? "checked" : ""}> Parse and test HTML forms</label></div>
         </div>
 
@@ -469,17 +467,7 @@ function stepConfigure() {
         </div>
 
         <div class="divider mt-16 mb-16"></div>
-        <p class="detail-label">Credential testing · hydra</p>
-        <div class="banner banner-warn">
-          ${icon("lock")}
-          <div class="banner-body">
-            <div class="banner-title">Double opt-in required</div>
-            <div class="banner-text">Credential attempts are intrusive and can lock out accounts. Both confirmations must be enabled, and hydra must be selected above.</div>
-            <label class="check mt-8"><input type="checkbox" data-opt="hydra_allow_bruteforce" ${options.hydra_allow_bruteforce ? "checked" : ""}> Allow hydra to attempt credentials on authorized targets</label>
-            <label class="check mt-8"><input type="checkbox" data-opt="hydra_acknowledge" ${options.hydra_acknowledge ? "checked" : ""}> I explicitly acknowledge account-lockout and availability risk</label>
-          </div>
-        </div>
-
+        <p class="hint">Server policy blocks credential attacks and elevated SQL testing risk.</p>
       </div>
     </details>
   </div>
@@ -534,7 +522,7 @@ function stepAuthorize() {
     <div class="target-picker"><div class="target-list" style="max-height:190px">${targets.map((target) => `
       <div class="target-option"><span class="sev-dot info"></span>${kindBadge(target.kind)}<span class="mono">${esc(target.value)}</span><span class="target-label">${esc(target.label || "")}</span></div>`).join("") || `<div class="target-option"><span class="small muted">No targets selected.</span></div>`}</div></div>
 
-    ${intrusive.length ? `<div class="banner banner-warn mt-16">${icon("alert")}<div class="banner-body"><div class="banner-title">Intrusive tools enabled: ${intrusive.map((tool) => esc(tool.label || tool.name)).join(", ")}</div><div class="banner-text">These tools may attempt exploitation or credential checks. ${state.options.hydra_allow_bruteforce && state.options.hydra_acknowledge ? "Hydra credential attempts are fully acknowledged." : "Hydra will be skipped unless both opt-ins are enabled."}</div></div></div>` : ""}
+    ${intrusive.length ? `<div class="banner banner-warn mt-16">${icon("alert")}<div class="banner-body"><div class="banner-title">Intrusive tools enabled: ${intrusive.map((tool) => esc(tool.label || tool.name)).join(", ")}</div><div class="banner-text">Review the target scope and confirm permission for these checks.</div></div></div>` : ""}
 
     <div class="auth-box mt-24">
       <div class="auth-title">${icon("shield")}Authorization confirmation</div>
@@ -660,9 +648,7 @@ function buildOptions() {
     sqlmap_level: Number(o.sqlmap_level) || 1,
     sqlmap_risk: Number(o.sqlmap_risk) || 1,
     sqlmap_forms: Boolean(o.sqlmap_forms),
-    zap_mode: o.zap_mode,
-    allow_credential_attacks: Boolean(o.hydra_allow_bruteforce && o.hydra_acknowledge),
-    hydra_acknowledge: Boolean(o.hydra_acknowledge),
+    zap_mode: ["quick", "standard"].includes(state.profile) ? "baseline" : o.zap_mode,
     credential_ids: Array.isArray(o.credential_ids) ? o.credential_ids : [],
     credential_id: (Array.isArray(o.credential_ids) && o.credential_ids[0]) || o.credential_id || "",
     linpeas_allow_peass: Boolean(o.allow_peass),
@@ -675,6 +661,7 @@ function buildOptions() {
 }
 
 async function launchScan() {
+  if (state.submitting) return;
   if (!state.auth.confirmed) { state.error = "Authorization confirmation is required."; render(); return; }
   if (!state.selected.size) { state.error = "Select at least one target."; state.step = 1; render(); return; }
   if (!state.tools.size) { state.error = "Select at least one tool."; state.step = 2; render(); return; }
@@ -868,10 +855,6 @@ export async function wizardView(ctx) {
       const key = target.dataset.opt;
       state.options[key] = target.type === "checkbox" ? target.checked
         : target.type === "number" ? Number(target.value) : target.value;
-      if ((key === "hydra_allow_bruteforce" || key === "hydra_acknowledge") && target.checked) {
-        const both = state.options.hydra_allow_bruteforce && state.options.hydra_acknowledge;
-        if (both && state.catalog.some((tool) => tool.name === "hydra" && tool.available !== false)) state.tools.add("hydra");
-      }
       if (key === "sqlmap_level" || key === "sqlmap_risk") {
         state.options[key] = Number(target.value);
       }

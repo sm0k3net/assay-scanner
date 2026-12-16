@@ -30,3 +30,18 @@ The dashboard counts available adapters separately from registered adapters. Sel
 | ASY-080–100 | CSV neutralization, PDF page verification, renderer-independent report tests, offline safety tests, pinned direct dependencies, separate dev requirements and CI syntax checks. No transitive lock or full supply-chain audit. |
 
 The release has no measured comparison with Nessus or OpenVAS. Treat it as a single-operator assessment console. Validate external tool containment and report quality independently before shared deployment.
+
+## 2026-12-16 · Review and approval release
+
+| Item | Delivered | Operational limits |
+| --- | --- | --- |
+| ASY-200 | Dedicated MCP read and proposal keys, pending queue, session approval, scope and options digest, audit actor, pending cap | Only existing targets and Quick proposals. No MCP target changes or other write tools. Session and channel attribution only. |
+| ASY-201 | Evidence detail separated from summaries, free text marked untrusted, bounded and filtered | Redaction is best effort. Keep agents isolated from privileged credentials. |
+| ASY-202 | Server policy blocks credential attacks, inline lists and elevated sqlmap settings. Quick and Standard require baseline ZAP. | No project override. Check existing schedules for denied settings. |
+| ASY-203 | Failed authentication windows across login, REST and MCP, Retry-After and login feedback | Process-local. Valid credentials still work. Use upstream limits to bound total requests. |
+| ZAP report handling | Missing baseline fails closed. Instance fingerprints include URI, method and parameter. Partial results retain errors. | First post-upgrade comparisons may show changed identities. No retrospective data conversion. |
+| Console | Review queue, activity states, step diagnostics, responsive reference and keyboard controls | See [MCP migration and usage](MCP.md) before upgrading clients. |
+
+The database initializes the approval table on startup. Back up the database and configuration before upgrade. Review pending requests before rolling back because older versions lack this lifecycle and expose the previous MCP write surface.
+
+Release verification used the automated suite with WeasyPrint for PDF output and local browser fixtures at 390 and 1440 CSS pixels. The external scanner end-to-end test was excluded. These checks do not establish live scanner coverage or benchmark parity.

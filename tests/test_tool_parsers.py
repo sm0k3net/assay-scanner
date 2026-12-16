@@ -491,11 +491,10 @@ def test_nuclei_tolerates_missing_templates_as_zero_results(tmp_path):
     assert outcome.summary["matches"] == 0
 
 
-def test_zap_quick_scan_parses_xml_alerts(tmp_path):
+def test_zap_baseline_parses_xml_alerts(tmp_path):
     def handler(ctx, tool, argv):
-        assert tool == "zaproxy"
-        assert "-quickurl" in argv and "-silent" in argv
-        quickout = arg_after(argv, "-quickout")
+        assert tool == "zap-baseline.py"
+        quickout = arg_after(argv, "-x")
         assert quickout
         executor.files[quickout] = ZAP_XML
         return ExecResult(0, "Attack complete")
@@ -505,6 +504,7 @@ def test_zap_quick_scan_parses_xml_alerts(tmp_path):
         targets=[ToolTarget(host="127.0.0.1", kind="url",
                             url="http://127.0.0.1:9090/")],
     )
+    executor.available = lambda name: name == "zap-baseline.py"
     outcome = ZapTool().run(ctx)
 
     assert outcome.ok is True
@@ -1025,3 +1025,22 @@ def test_nikto_no_reports_is_failure(tmp_path):
                       targets=[ToolTarget(host="example.test", kind="url", url="https://example.test/")])
     outcome = NiktoTool().run(ctx)
     assert not outcome.ok and outcome.summary["failures"] == 1
+
+
+def test_zap_missing_baseline_never_falls_back(tmp_path):
+    ctx, executor = make_ctx(tmp_path, ZapTool, lambda *_: pytest.fail("unexpected execution"),
+                             targets=[ToolTarget(host="example.test", kind="url", url="https://example.test/")])
+    executor.available = lambda name: name == "zap-full-scan.py"
+    result = ZapTool().run(ctx)
+    assert not result.ok and "zap-baseline.py" in result.error
+
+
+def test_zap_preserves_instance_identity(tmp_path):
+    from app.core.tools.zap import _parse_report
+    ctx, _ = make_ctx(tmp_path, ZapTool, None)
+    url = "https://example.test/"
+    instances = "".join(f"<instance><uri>{url}{path}</uri><param>{param}</param></instance>"
+                        for path, param in [("a", "x"), ("b", "x"), ("b", "y"), ("a", "x")])
+    xml = f"<report><alertitem><pluginid>1</pluginid><instances>{instances}</instances></alertitem></report>"
+    rows = _parse_report(xml, ctx, url, url)
+    assert len({r["fingerprint"] for r in rows}) == 3

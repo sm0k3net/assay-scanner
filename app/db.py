@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS scans (
     authorization_id TEXT DEFAULT '', scan_type TEXT DEFAULT 'vulnerability',
     created_at TEXT, started_at TEXT, finished_at TEXT
 );
+CREATE TABLE IF NOT EXISTS scan_approvals (
+    scan_id TEXT PRIMARY KEY REFERENCES scans(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL, approved_at TEXT, actor TEXT
+);
 CREATE TABLE IF NOT EXISTS scan_targets (
     scan_id TEXT NOT NULL, target_id TEXT NOT NULL,
     snapshot_value TEXT DEFAULT '', snapshot_kind TEXT DEFAULT '', snapshot_label TEXT DEFAULT '',
@@ -306,12 +310,27 @@ def get_conn() -> Iterator[sqlite3.Connection]:
     if conn is None:
         conn = _connect()
         _local.conn = conn
+    if getattr(_local, "transaction", False):
+        yield conn
+        return
     try:
         yield conn
         conn.commit()
     except Exception:
         conn.rollback()
         raise
+
+
+@contextmanager
+def transaction():
+    """Join helper calls on this thread in one atomic write transaction."""
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _local.transaction = True
+        try:
+            yield conn
+        finally:
+            _local.transaction = False
 
 
 def init_db() -> None:

@@ -1,17 +1,13 @@
-"""OWASP ZAP adapter: passive baseline assessment of in-scope web URLs.
-
-Uses the headless ZAP quick scan (XML report) unless an official baseline/full
-scan script is installed, in which case that script is preferred. The adapter
-never calls the active-scan API directly and never attacks hosts outside the
-targets handed to it.
-"""
+"""ZAP report handling. Baseline requests require the dedicated baseline script."""
 from __future__ import annotations
 
+import hashlib
 import html
+import json
 import re
 import time
 import xml.etree.ElementTree as ET
-from typing import Any, Sequence
+from typing import Any
 from urllib.parse import urlsplit
 
 from ..executor import ExecResult
@@ -20,7 +16,6 @@ from .base import (BaseTool, ToolContext, ToolOutcome, make_finding, normalize_s
 from .registry import register
 
 MAX_FINDINGS = 250
-MAX_INSTANCES = 12
 MAX_URLS = 3
 DEFAULT_TIMEOUT = 300
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
@@ -50,12 +45,6 @@ def _auth_config_args(credential) -> list[str]:
                  "-config", f"replacer.full_list({index}).matchstr={name}",
                  "-config", f"replacer.full_list({index}).replacement={value}"]
     return args
-
-
-def _exec_quick(ctx: ToolContext, args: Sequence[str], timeout: int) -> ExecResult:
-    argv = [ctx.binary or "zaproxy", *args]
-    ctx.log("$ " + " ".join(quote(a) for a in argv))
-    return ctx.run(argv, timeout=timeout, on_line=ctx.on_line("zap: "))
 
 
 def _rewrite_hosts(text: str, mapped_url: str, original_url: str) -> str:
@@ -134,21 +123,6 @@ def _parse_report(xml_text: str, ctx: ToolContext, mapped_url: str,
         if wascid and wascid not in {"0", "-1"}:
             refs.append(f"https://owasp.org/www-project-web-security-testing-guide/")
 
-        evidence_lines = [f"Plugin: {plugin} · Confidence: {confidence}"]
-        for inst in instances[:MAX_INSTANCES]:
-            line = f"{inst['method'] or 'GET'} {inst['uri']}"
-            if inst["param"]:
-                line += f" (param: {inst['param']})"
-            if inst["evidence"]:
-                line += f" — {inst['evidence'][:300]}"
-            if inst["attack"]:
-                line += f" [attack: {inst['attack'][:200]}]"
-            if inst["otherinfo"]:
-                line += f" [{inst['otherinfo'][:200]}]"
-            evidence_lines.append(line)
-        if len(instances) > MAX_INSTANCES:
-            evidence_lines.append(f"… {len(instances) - MAX_INSTANCES} more instances")
-
         cves = [c.upper() for c in _CVE_RE.findall(f"{alert} {desc} {reference}")]
         # Concrete instances/evidence confirm the alert; header-only and
         # "Authentication Request Identified" (plugin 10111) style alerts are
@@ -156,35 +130,46 @@ def _parse_report(xml_text: str, ctx: ToolContext, mapped_url: str,
         informational = (normalize_severity(severity) == "info"
                          or "authentication request identified" in alert.lower()
                          or plugin == "10111")
-        has_concrete = any(inst.get("attack") or inst.get("evidence") for inst in instances)
-        zap_confirmed = str(confidence).strip().lower() in {"high", "confirmed"}
-        evidence_confidence = ("confirmed" if (not informational and zap_confirmed and has_concrete)
-                               else ("informational" if informational else "likely"))
-        shared_urls = ctx.shared.setdefault("urls", [])
-        if isinstance(shared_urls, list):
-            for inst in instances:
-                uri = str(inst.get("uri") or "")
-                if uri.startswith(("http://", "https://")) and uri not in shared_urls:
-                    shared_urls.append(uri)
-        findings.append(make_finding(
-            name=alert,
-            severity=severity,
-            target=original_url,
-            host=orig_host or original_url,
-            port=orig_port,
-            service="http" if original_url.startswith("http://") else "https",
-            tool="zap",
-            phase="vulnerability-analysis",
-            template_id=plugin,
-            cve=cves[0] if cves else "",
-            cwe=cwe,
-            description=desc + (f" Confidence: {confidence}." if confidence else ""),
-            evidence="\n".join(evidence_lines),
-            remediation=solution,
-            refs=refs,
-            fingerprint=f"zap:{plugin}:{orig_host}:{alert}",
-            confidence=evidence_confidence,
-        ))
+        for inst in instances or [None]:
+            uri = (inst or {}).get("uri") or original_url
+            identity = [plugin, alert, orig_host, orig_port, uri,
+                        (inst or {}).get("method") or "GET", (inst or {}).get("param", "")]
+            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            has_concrete = inst and (inst.get("attack") or inst.get("evidence"))
+            evidence_lines = [f"Plugin: {plugin} · Confidence: {confidence}"]
+            if inst:
+                line = f"{inst['method'] or 'GET'} {inst['uri']}"
+                if inst["param"]:
+                    line += f" (param: {inst['param']})"
+                if inst["evidence"]:
+                    line += f" — {inst['evidence'][:300]}"
+                if inst["attack"]:
+                    line += f" [attack: {inst['attack'][:200]}]"
+                if inst["otherinfo"]:
+                    line += f" [{inst['otherinfo'][:200]}]"
+                evidence_lines.append(line)
+            zap_confirmed = str(confidence).strip().lower() in {"high", "confirmed"}
+            evidence_confidence = ("confirmed" if (not informational and zap_confirmed and has_concrete)
+                                   else ("informational" if informational else "likely"))
+            findings.append(make_finding(
+                name=alert,
+                severity=severity,
+                target=original_url,
+                host=orig_host or original_url,
+                port=orig_port,
+                service="http" if original_url.startswith("http://") else "https",
+                tool="zap",
+                phase="vulnerability-analysis",
+                template_id=plugin,
+                cve=cves[0] if cves else "",
+                cwe=cwe,
+                description=desc + (f" Confidence: {confidence}." if confidence else ""),
+                evidence="\n".join(evidence_lines),
+                remediation=solution,
+                refs=refs,
+                fingerprint=f"zap:{digest}",
+                confidence=evidence_confidence,
+            ))
     return findings
 
 
@@ -193,8 +178,8 @@ class ZapTool(BaseTool):
     name = "zap"
     label = "OWASP ZAP"
     phase = "vulnerability-analysis"
-    description = ("Passive baseline web application assessment using ZAP's headless "
-                   "quick scan; alerts are normalised into findings.")
+    description = ("Passive baseline web application assessment using ZAP's dedicated "
+                   "baseline script; alerts are normalised into findings.")
     binary = "zaproxy"
     intrusive = False
     default_options = {
@@ -208,7 +193,7 @@ class ZapTool(BaseTool):
     def run(self, ctx: ToolContext) -> ToolOutcome:
         """Run baseline and/or active ZAP passes.
 
-        ``baseline+active`` runs the quick 90-second baseline first, then the
+        ``baseline+active`` runs the passive baseline first, then the
         full/active policy, so SearchSploit can correlate CVEs from both.
         """
         mode = str(ctx.tool_opt("mode", "baseline") or "baseline").lower()
@@ -229,14 +214,13 @@ class ZapTool(BaseTool):
             ctx.options.update(original)
         findings: list[dict[str, Any]] = []
         artifacts: list[str] = []
-        seen: set[tuple] = set()
+        seen: set[str] = set()
         summaries: list[dict] = []
         for outcome in outcomes:
             artifacts.extend(outcome.artifacts or [])
             summaries.append(outcome.summary or {})
             for finding in outcome.findings or []:
-                key = (finding.get("template_id"), finding.get("name"),
-                       finding.get("host"))
+                key = finding["fingerprint"]
                 if key in seen:
                     continue
                 seen.add(key)
@@ -250,19 +234,19 @@ class ZapTool(BaseTool):
             "duration_s": round(sum(float(s.get("duration_s") or 0) for s in summaries), 2),
         }
         ok = any(outcome.ok for outcome in outcomes)
-        partial = ok and any(not outcome.ok for outcome in outcomes)
+        partial = ok and any(not outcome.ok or outcome.status == "partial" for outcome in outcomes)
         if partial:
             summary["partial"] = True
         error = "; ".join(outcome.error for outcome in outcomes if outcome.error)
         return ToolOutcome(ok=ok, status="partial" if partial else ("completed" if ok else "failed"),
                            findings=findings, artifacts=artifacts,
-                           summary=summary, error=error if not ok else "")
+                           summary=summary, error=error)
 
     def _run_once(self, ctx: ToolContext) -> ToolOutcome:
         started = time.monotonic()
         findings: list[dict[str, Any]] = []
         artifacts: list[str] = []
-        seen: set[tuple[str, str, str]] = set()
+        seen: set[str] = set()
         urls = [u for u in web_urls(ctx) if u.startswith(("http://", "https://"))]
         try:
             limit = int(ctx.tool_opt("max_urls", MAX_URLS) or MAX_URLS)
@@ -275,17 +259,14 @@ class ZapTool(BaseTool):
                 "mode": "baseline", "note": "no web URLs supplied"})
 
         mode_opt = str(ctx.tool_opt("mode", "baseline") or "baseline").lower()
-        script = str(ctx.tool_opt("script", "") or "").strip()
-        if not script and mode_opt != "quick":
-            script = self._find_script(ctx, mode_opt)
-        if mode_opt in {"active", "full"} and not script:
-            ctx.log("zap: active mode requested but zap-full-scan.py is unavailable")
-            return ToolOutcome(ok=False, summary={
-                "mode": "active", "urls": len(urls), "findings": 0,
-                "note": "zap-full-scan.py not installed; active pass skipped",
-                "duration_s": round(time.monotonic() - started, 2)},
-                error="zap-full-scan.py is not available")
-        engine = "zap-script" if script else "zap-quick"
+        script = self._find_script(ctx, mode_opt)
+        if not script:
+            mode = "active" if mode_opt in {"active", "full"} else "baseline"
+            required = "zap-full-scan.py" if mode == "active" else "zap-baseline.py"
+            return ToolOutcome(ok=False, status="failed", error=f"{required} unavailable",
+                               summary={"mode": mode, "urls": len(urls), "findings": 0,
+                                        "note": "Required script missing. No fallback executed."})
+        engine = "zap-script"
         budget = ctx.timeout(DEFAULT_TIMEOUT)
         timeout = max(60, min(int(ctx.tool_opt("timeout", DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT),
                               budget))
@@ -299,10 +280,12 @@ class ZapTool(BaseTool):
 
         for index, original_url in enumerate(urls):
             if ctx.cancel():
+                failures += len(urls) - index
                 ctx.log("zap: cancelled")
                 break
             elapsed = time.monotonic() - started
             if elapsed >= budget - 10:
+                failures += len(urls) - index
                 ctx.log("zap: time budget exhausted")
                 break
             per_timeout = max(30, min(timeout, int(budget - elapsed)))
@@ -310,18 +293,11 @@ class ZapTool(BaseTool):
             out_name = f"zap-{index:02d}.xml"
             out_path = ctx.remote_path(out_name)
             try:
-                if script:
-                    argv = [script, "-t", mapped_url, "-x", out_path, "-I",
-                            "-m", str(max(1, per_timeout // 60))]
-                    ctx.log("$ " + " ".join(quote(a) for a in argv))
-                    result = ctx.executor.run(script, argv, timeout=per_timeout,
-                                              on_line=ctx.on_line("zap: "))
-                else:
-                    result = _exec_quick(ctx, [
-                        "-cmd", "-quickurl", mapped_url, "-quickout", out_path,
-                        "-quickprogress", "-silent",
-                        *_auth_config_args(ctx.options.get("_credential")),
-                    ], per_timeout)
+                argv = [script, "-t", mapped_url, "-x", out_path, "-I",
+                        "-m", str(max(1, per_timeout // 60))]
+                ctx.log("$ " + " ".join(quote(a) for a in argv))
+                result = ctx.executor.run(script, argv, timeout=per_timeout,
+                                          on_line=ctx.on_line("zap: "))
             except Exception as exc:
                 ctx.log(f"zap: {original_url} failed to launch: {exc}")
                 failures += 1
@@ -351,8 +327,7 @@ class ZapTool(BaseTool):
                 ctx.log(f"zap: unparseable XML report for {original_url}: {exc}")
                 continue
             for finding in parsed:
-                key = (finding.get("template_id", ""), finding.get("name", ""),
-                       finding.get("host", ""))
+                key = finding["fingerprint"]
                 if key in seen:
                     continue
                 seen.add(key)
@@ -377,16 +352,21 @@ class ZapTool(BaseTool):
             return ToolOutcome(ok=False, findings=[], summary=summary,
                                artifacts=artifacts,
                                error="ZAP produced no report for any URL")
-        return ToolOutcome(status="partial" if failures else "completed",
+        notes = []
+        if failures:
+            notes.append(f"{failures} URL(s) failed")
+        if summary.get("findings_truncated"):
+            notes.append("Finding limit reached. Review the original report.")
+        return ToolOutcome(status="partial" if notes else "completed",
                            findings=findings, summary=summary, artifacts=artifacts,
-                           error=f"{failures} URL(s) failed" if failures else None)
+                           error=" ".join(notes) or None)
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
     def _find_script(ctx: ToolContext, mode: str = "baseline") -> str:
         names = (("zap-full-scan.py",)
                  if str(mode).lower() in {"active", "full"} else
-                 ("zap-baseline.py", "zap-full-scan.py"))
+                 ("zap-baseline.py",))
         for name in names:
             try:
                 if ctx.executor.available(name):

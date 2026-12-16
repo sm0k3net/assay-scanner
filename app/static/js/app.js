@@ -1,3 +1,4 @@
+import { mcpView } from "./views/mcp.js";
 import "./preferences.js";
 /* Assay SPA shell — navigation, global search, sidebar status, API health. */
 
@@ -51,6 +52,7 @@ router
   .add("/reports", reportsView, { title: "Reports" })
   .add("/settings", settingsView, { title: "Settings" })
   .add("/status", statusView, { title: "System status" })
+  .add("/mcp", mcpView, { title: "MCP reference" })
   .add("/api", apiReferenceView, { title: "API reference" });
 
 function setActiveNav(path) {
@@ -63,6 +65,7 @@ function setActiveNav(path) {
     : path.startsWith("/reports") ? "reports"
     : path.startsWith("/settings") ? "settings"
     : path.startsWith("/status") ? "status"
+    : path.startsWith("/mcp") ? "mcp"
     : path.startsWith("/api") ? "api"
     : "dashboard";
   document.querySelectorAll(".nav-item").forEach((item) => {

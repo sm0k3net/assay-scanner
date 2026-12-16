@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .. import config, db
-from . import delta, runtime
+from . import delta, runtime, scanning
 from .evaluation import evaluate_finding
 from .scanning import (CONFIDENCES, forbidden_option, cancel_event, confidence_counts,
                        discovered_paths_count, load_scan_targets, severity_counts)
@@ -477,7 +477,14 @@ def _update_progress(scan_id: str, steps: list[dict]) -> None:
 
 def execute_scan(scan_id: str) -> None:
     scan = db.query_one("SELECT * FROM scans WHERE id = ?", (scan_id,))
-    if not scan:
+    if not scan or scan["status"] != "queued":
+        return
+    approval = db.query_one("SELECT * FROM scan_approvals WHERE scan_id=?", (scan_id,))
+    if approval and (not approval["approved_at"] or not scan["authorization_id"]
+                     or approval["digest"] != scanning.snapshot_digest(scan)):
+        db.execute("UPDATE scans SET status='pending_approval', authorization_id='', "
+                   "authorization_note='', error='Approval invalidated. Reject and recreate.' "
+                   "WHERE id=? AND status='queued'", (scan_id,))
         return
     project = db.query_one("SELECT * FROM projects WHERE id = ?", (scan["project_id"],))
     if not project:
@@ -486,6 +493,7 @@ def execute_scan(scan_id: str) -> None:
         return
     tools = db.loads(scan.get("enabled_tools"), [])
     options = db.loads(scan.get("options"), {})
+    scanning.enforce_policy(options, tools, scan["profile"])
     # Legacy queued jobs must not reintroduce operator-controlled paths or secrets.
     for key in list(options):
         if forbidden_option(key):

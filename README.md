@@ -43,8 +43,7 @@ See [Software inventory and configuration reviews](docs/INVENTORY.md) for the im
   and the acknowledgement is written to the audit log.
 
 > ⚠️ **Authorized testing only.** The default Quick/Standard profiles are
-> detection-only. Deep/Custom can run sqlmap verification or hydra (double
-> opt-in), which must only be used with written authorization. The operator is
+> intended for detection. Use intrusive checks only with written authorization. The operator is
 > responsible for complying with all applicable laws and contracts.
 
 ## Screenshots
@@ -150,7 +149,7 @@ Target parsing rules:
 | Reconnaissance & discovery | `nmap`, `subfinder` | Ports, services, OS/version inventory, NSE scripts; subdomain enumeration. |
 | Enumeration | `whatweb`, `ffuf`, `ssh_inventory` | Technology fingerprinting; soft-404-safe content discovery; read-only credentialed package inventory. |
 | Vulnerability analysis | `nmap` (NSE), `nuclei`, `nikto`, `searchsploit`, `zap` | CVEs/missing patches, template checks, web checks, exploit mapping, ZAP scan. |
-| Verification & exploitation | `sqlmap`, `hydra` | Confirm SQL injection; credential checks (double opt-in). |
+| Verification & exploitation | `sqlmap` | Bounded verification under server policy. |
 | Reporting | *built-in* | Generate HTML + CSV automatically; PDF on demand. |
 
 Tool results are shared across phases: nmap's service table feeds `searchsploit`
@@ -168,18 +167,15 @@ or follow redirects. Isolate the executor and restrict network egress.
 |---|---|
 | **Quick** | `nmap`, `whatweb`, `nuclei` |
 | **Standard** | `nmap`, `subfinder`, `whatweb`, `ffuf`, `nuclei`, `nikto`, `searchsploit`, `zap` (detection-only) |
-| **Deep** | All of the above + `sqlmap`, `hydra` (intrusive verification) |
+| **Deep** | All of the above plus extended checks under server policy |
 | **Custom** | Exactly the tools you toggle in the wizard |
 
 Every tool has safe, bounded defaults; nothing is unbounded and every step has a
 timeout. A scan also has an overall time budget.
 
-### Credential testing (hydra)
+### Server policy
 
-Hydra is **off by default**, and even when selected it refuses to run unless both
-`allow_credential_attacks` and `hydra_acknowledge` are enabled in the scan
-options. It only targets services already discovered by nmap (ssh, ftp, telnet,
-rdp, mysql, mssql, postgres, vnc, http). Use short, authorized credential lists.
+Credential attacks, inline credential lists, sqlmap risk above 1 and level above 2 are disabled. Review older schedules before restarting. Baseline ZAP requires `zap-baseline.py` and fails if the script is missing. ZAP fingerprints now distinguish individual locations, methods and parameters. Historical findings can appear as new on the first comparison after upgrade.
 
 ---
 
@@ -323,6 +319,8 @@ See the [operator notes](docs/OPERATOR-CHANGES.md) for remaining limitations.
 ---
 
 ## 8. API
+
+See the [MCP integration guide](docs/MCP.md) or open **MCP reference** at `/#/mcp` for the searchable catalogue, permissions, example requests and operator approval workflow. Use dedicated MCP keys. Older MCP write integrations must migrate before upgrading.
 
 Open [interactive docs](http://127.0.0.1:8686/api/docs) after signing in.
 API clients send `X-API-Key` or `Authorization: Bearer <instance-key>` on

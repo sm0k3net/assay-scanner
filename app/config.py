@@ -92,7 +92,7 @@ SCAN_TYPES = {
                         "fingerprinting, CVE/template checks and safe web tests."),
         "tools": ["nmap", "nmap_vuln", "subfinder", "amass", "dnsx", "naabu",
                   "whatweb", "ffuf", "nuclei", "nikto", "zap", "searchsploit",
-                  "param_fuzz", "wapiti", "sqlmap", "hydra"],
+                  "param_fuzz", "wapiti", "sqlmap"],
     },
     "infrastructure": {
         "label": "Infrastructure security audit",
@@ -123,11 +123,10 @@ PROFILES = {
     },
     "deep": {
         "label": "Deep",
-        "description": "Everything, including SQLi verification and credential checks. Intrusive — authorized targets only.",
+        "description": "Extended web and network assessment. Intrusive — authorized targets only.",
         "tools": ["nmap", "nmap_vuln", "subfinder", "whatweb", "ffuf",
                   "amass", "dnsx", "naabu", "nuclei",
-                  "nikto", "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap",
-                  "hydra"],
+                  "nikto", "searchsploit", "zap", "param_fuzz", "wapiti", "sqlmap"],
     },
     "custom": {
         "label": "Custom",
@@ -201,3 +200,9 @@ def attestation_keys() -> dict[str, bytes]:
             continue
         keys[str(provider).strip().lower()] = key
     return keys
+
+# Dedicated credentials have no access to REST or browser sessions.
+MCP_READ_KEY = _env("MCP_READ_KEY", "").strip()
+MCP_WRITE_KEY = _env("MCP_WRITE_KEY", "").strip()
+AUTH_MAX_FAILURES = max(1, int(_env("AUTH_MAX_FAILURES", "5")))
+AUTH_WINDOW = max(1, int(_env("AUTH_WINDOW", "60")))

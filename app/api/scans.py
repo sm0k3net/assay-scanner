@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Body
 
 from .. import config, db
 from ..models import ScanCreate
@@ -62,8 +62,20 @@ def list_scans(project_id: str | None = None, status: str | None = None,
 def create_scan(payload: ScanCreate):
     try:
         return scanning.create_scan(payload)
+    except scanning.PolicyError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/scans/{scan_id}/approve")
+def approve_scan(scan_id: str, request: Request, digest: str = Body(embed=True)):
+    if not request.scope.get("assay.session") or not request.headers.get("origin"):
+        raise HTTPException(403, "Approval requires a same-origin console session")
+    try:
+        return scanning.approve_scan(scan_id, digest)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/scans/{scan_id}")

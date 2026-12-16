@@ -12,7 +12,7 @@ import {
   pctOf, severityLegend, donut, kindBadge, truncate, safeUrl, riskPill, kevBadge, eolBadge,
 } from "../ui.js";
 
-const SCAN_STATUSES = ["running", "completed", "partial", "failed", "queued", "cancelled"];
+const SCAN_STATUSES = ["pending_approval", "running", "completed", "partial", "failed", "queued", "cancelled"];
 const PROFILE_OPTIONS = ["quick", "standard", "deep", "custom"];
 const DATE_OPTIONS = [["", "Any time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last 365 days"]];
 const PHASE_LABEL = {
@@ -45,7 +45,7 @@ function scanRow(scan) {
     <td data-label="Project" class="truncate" style="max-width:170px">${esc(scan.project_name || "—")}</td>
     <td data-label="Profile">${profileChip(scan.profile)}</td>
     <td data-label="Status">
-      ${statusBadge(scan.status)}
+      ${scan.status === "pending_approval" ? `<a class="btn btn-ghost btn-sm" href="#/scans/${esc(scan.id)}">Review request</a>` : statusBadge(scan.status)}
       ${running ? `<div class="mt-4" style="min-width:110px">${progressRow(scan.progress, scan.status)}</div>` : ""}
     </td>
     <td data-label="Findings">${severityMini(sev)}</td>
@@ -167,7 +167,7 @@ export async function scansView(ctx) {
       ["Total scans", fmtNumber(total), "matching filters", "activity", "#2563eb"],
       ["Active", fmtNumber(running + queued), `${running} running · ${queued} queued`, "radar", running ? "#2563eb" : "#0d9488"],
       ["Completed", fmtNumber(completed), success, "checkCircle", "#16a34a"],
-      ["Needs attention", fmtNumber(failed), "failed or partial", "alert", failed ? "#d97706" : "#64748b"],
+      ["Needs attention", fmtNumber(failed + number("pending_approval")), `${failed} incomplete · ${number("pending_approval")} pending review`, "alert", failed ? "#d97706" : "#64748b"],
       ["Findings", fmtNumber(findings), "recorded by scans", "bug", "#7c3aed"],
       ["Average duration", avg ? (avg >= 60 ? `${Math.round(avg / 60)}m` : `${avg}s`) : "—", "completed scans", "clock", "#64748b"],
     ];
@@ -190,7 +190,7 @@ export async function scansView(ctx) {
   }
 
   function renderCounters() {
-    const items = [["", "All scans", "#64748b"], ["running", "Running", "#2563eb"], ["completed", "Completed", "#16a34a"], ["partial", "Partial", "#d97706"], ["failed", "Failed", "#dc2626"], ["queued", "Queued", "#94a3b8"], ["cancelled","Cancelled","#94a3b8"]];
+    const items = [["", "All scans", "#64748b"], ["pending_approval", "Awaiting approval", "#b45309"], ["running", "Running", "#2563eb"], ["completed", "Completed", "#16a34a"], ["partial", "Partial", "#d97706"], ["failed", "Failed", "#dc2626"], ["queued", "Queued", "#94a3b8"], ["cancelled","Cancelled","#94a3b8"]];
     countersEl.innerHTML = items.map(([value, label, color]) => `
       <button class="scan-counter ${state.status === value ? "active" : ""}" type="button" data-count-status="${value}" aria-pressed="${state.status === value}">
         ${value ? `<span class="dot" style="color:${color}"></span>` : ""}${esc(label)} <b>${fmtNumber(counts[value] || 0)}</b>
@@ -424,7 +424,8 @@ function stepRows(steps) {
           ${step.summary?.discovered_hosts ? `<span>·</span><span>${fmtNumber(step.summary.discovered_hosts)} live host${step.summary.discovered_hosts === 1 ? "" : "s"}</span>` : ""}
           ${step.summary?.open_ports ? `<span>·</span><span>${fmtNumber(step.summary.open_ports)} open port${step.summary.open_ports === 1 ? "" : "s"}</span>` : ""}
           ${step.findings_count ? `<span>·</span><span>${fmtNumber(step.findings_count)} finding${step.findings_count === 1 ? "" : "s"}</span>` : ""}
-          ${step.error ? `<span class="error-text">· ${esc(truncate(step.error, 60))}</span>` : ""}
+          ${step.started_at ? `<span> · ${fmtDateTime(step.started_at)}</span>` : ""}
+          ${step.error || step.summary?.note ? `<span class="step-note">${esc(step.error || step.summary.note)}</span>` : ""}
         </div>
       </div>
       <div class="tl-right">
@@ -540,6 +541,7 @@ export async function scanView(ctx) {
   }
   if (ctx.signal.aborted) return;
 
+  if (scan.status === "pending_approval") return reviewProposal(ctx, scan);
   const sev = findings.length ? severityCounts(findings) : (scan.severity || {});
   const conf = scan.stats?.confidence || confidenceCounts(findings);
   const paths = discovered?.items || steps.flatMap((step) => step.summary?.discovered_paths || []);
@@ -576,7 +578,7 @@ export async function scanView(ctx) {
 
   outlet.innerHTML = `<div class="page-head">
     <div class="page-head-main">
-      <h1 class="page-title">${esc(scan.name || "Scan")} <span id="scan-status">${statusBadge(scan.status)}</span></h1>
+      <h1 class="page-title">${esc(scan.name || "Scan")} <span id="scan-status" role="status">${statusBadge(scan.status)}</span></h1>
       <p class="page-sub">${esc(scan.project_name || "—")} · ${esc(scan.profile || "custom")} profile · started ${scan.started_at ? fmtDateTime(scan.started_at) : "pending"}${scan.authorization_note ? ` · ${esc(truncate(scan.authorization_note, 58))}` : ""}</p>
       <div class="row wrap mt-8" style="gap:5px">
         ${SEVERITIES.map((severity) => Number(sev[severity] || 0) ? severityChip(severity) : "").join("")}
@@ -594,7 +596,7 @@ export async function scanView(ctx) {
     </div>
   </div>
 
-  ${running ? `<div class="card mb-16 scan-live"><div class="card-body tight row" style="gap:12px">
+  ${running ? `<div class="card mb-16 scan-live" role="status"><div class="card-body tight row" style="gap:12px">
     <span class="spinner"></span><span class="small strong">Scan in progress</span>
     <div class="grow" data-scan-bar>${progressBar(scan.progress || 0, scan.status)}</div>
     <span class="small muted" data-scan-pct>${Number(scan.progress || 0)}%</span>
@@ -966,4 +968,59 @@ export async function scanView(ctx) {
   return () => {
     if (pollTimer) clearInterval(pollTimer);
   };
+}
+
+function reviewProposal(ctx, scan) {
+  const { outlet } = ctx;
+  ctx.setTitle("Review request");
+  outlet.innerHTML = `<header class="page-head">
+    <div><h1 class="page-title">Review scan request</h1>
+      <p class="page-sub">${esc(scan.project_name)} · Requested via MCP · ${fmtDateTime(scan.created_at)}</p></div>
+    <a class="btn btn-ghost" href="#/scans?status=pending_approval">${icon("arrowLeft")}All requests</a>
+  </header>
+  <section class="card review-panel">
+    <div class="reference-head">${statusBadge(scan.status)}<span class="muted">No tools have started</span></div>
+    <div class="reference-grid">
+      <div><b>${scan.targets.length} selected targets</b><ul>${scan.targets.map(t =>
+        `<li><code>${esc(t.value)}</code> · ${esc(t.kind)}</li>`).join("")}</ul></div>
+      <div><b>${esc(scan.profile)} · ${esc(scan.scan_type)}</b>
+        <p>${scan.enabled_tools.map(esc).join(" · ")}</p>Credentials · None</div>
+    </div>
+    <details><summary>Effective options and snapshot ID</summary>
+      <pre>${esc(JSON.stringify(scan.options, null, 2))}</pre><code>${esc(scan.approval_digest)}</code>
+    </details>
+    <p role="alert" class="error-text">${esc(scan.error || "")}</p>
+    <label class="check"><input type="checkbox" id="permit">I have permission to run these tools against every listed target.</label>
+    <div class="page-actions mt-16">
+      <button class="btn btn-danger-soft" id="reject">Reject request</button>
+      <button class="btn btn-primary" id="approve" disabled>${icon("check")}Approve and queue</button>
+    </div>
+  </section>`;
+  const approve = outlet.querySelector("#approve");
+  const reject = outlet.querySelector("#reject");
+  const permit = outlet.querySelector("#permit");
+  permit.onchange = () => { approve.disabled = !permit.checked; };
+  async function decide(accepted) {
+    if (permit.disabled || (accepted && !permit.checked)) return;
+    permit.disabled = approve.disabled = reject.disabled = true;
+    const btn = accepted ? approve : reject;
+    btn.setAttribute("aria-busy", "true");
+    try {
+      if (accepted) await api.request(`/scans/${encodeURIComponent(scan.id)}/approve`, {
+        method: "POST", body: { digest: scan.approval_digest },
+      });
+      else await api.cancelScan(scan.id);
+      if (ctx.signal.aborted) return;
+      toast(accepted ? "Scan approved" : "Request rejected", "success");
+      if (accepted) ctx.reload();
+      else ctx.navigate("/scans?status=pending_approval");
+    } catch (err) {
+      outlet.querySelector("[role=alert]").textContent = err.message;
+      btn.removeAttribute("aria-busy");
+      permit.disabled = reject.disabled = false;
+      approve.disabled = !permit.checked;
+    }
+  }
+  approve.onclick = () => decide(true);
+  reject.onclick = () => decide(false);
 }

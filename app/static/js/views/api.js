@@ -9,6 +9,7 @@ const GROUPS = [
   {
     id: "system", label: "System", icon: "activity",
     endpoints: [
+      ["GET", "/api/mcp/reference", "MCP protocol, tool schemas and configured permissions. See MCP reference for examples."],
       ["GET", "/api/health", "Liveness probe; returns status, version and server time."],
       ["GET", "/api/status", "v3 runtime status: database, executor, tools, scheduler, feeds, disk."],
       ["GET", "/api/system/status", "Legacy system status and tool catalog (kept for compatibility)."],
@@ -59,6 +60,7 @@ const GROUPS = [
       ["POST", "/api/scans", "Create an authorized scan: project_id, profile, target_ids, tools, options, authorization."],
       ["GET", "/api/scans/{scan_id}", "Scan detail with steps, targets, severity/confidence and delta counts."],
       ["DELETE", "/api/scans/{scan_id}", "Delete a scan, its steps, findings and reports."],
+      ["POST", "/api/scans/{scan_id}/approve", "Approve a pending proposal using its displayed digest. Same-origin console session required."],
       ["POST", "/api/scans/{scan_id}/cancel", "Request cancellation of a queued or running scan."],
       ["GET", "/api/scans/{scan_id}/steps", "PTES execution steps with status, command, duration and summaries."],
       ["GET", "/api/scans/{scan_id}/findings", "Findings recorded by the scan. Query: severity, tool, status, q, limit."],

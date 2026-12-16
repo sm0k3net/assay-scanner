@@ -1,10 +1,10 @@
 """Scan lifecycle: creation, queueing, serialization and cancellation."""
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 from .. import config, db
@@ -15,7 +15,7 @@ _cancel_events: dict[str, threading.Event] = {}
 _cancel_lock = threading.Lock()
 
 CONFIDENCES = ["confirmed", "likely", "informational"]
-SCAN_STATUSES = ["queued", "running", "completed", "failed", "partial", "cancelled"]
+SCAN_STATUSES = ["pending_approval", "queued", "running", "completed", "failed", "partial", "cancelled"]
 
 
 class ScanManager:
@@ -114,7 +114,7 @@ def request_cancel(scan_id: str) -> bool:
     with db.get_conn() as conn:
         changed = conn.execute(
             "UPDATE scans SET status = 'cancelled', finished_at = ?, progress = 100, "
-            "error = ? WHERE id = ? AND status = 'queued'",
+            "error = ? WHERE id = ? AND status IN ('queued', 'pending_approval')",
             (db.now(), "cancelled before start", scan_id)).rowcount
         if changed:
             conn.execute("UPDATE scan_steps SET status = 'skipped', finished_at = ?, "
@@ -141,18 +141,6 @@ def _coerce_int(value: Any, default: int, low: int, high: int) -> int:
         return max(low, min(high, int(value)))
     except (TypeError, ValueError):
         return default
-
-
-def _wordlist_lines(name: str, fallback: list[str]) -> list[str]:
-    path = Path(config.BASE_DIR) / "app" / "resources" / "wordlists" / name
-    try:
-        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
-                 if line.strip() and not line.strip().startswith("#")]
-        if lines:
-            return lines[:500]
-    except OSError:
-        pass
-    return list(fallback)
 
 
 def default_options() -> dict:
@@ -190,8 +178,6 @@ def default_options() -> dict:
         "zap_mode": "baseline",
         "allow_credential_attacks": False,
         "hydra_acknowledge": False,
-        "hydra_users": _wordlist_lines("usernames.txt", ["admin", "root", "user"]),
-        "hydra_passwords": _wordlist_lines("passwords.txt", ["admin", "password", "123456", "letmein"]),
         "user_agent": "Assay/1.0 (authorized security assessment)",
         # Bound to project credentials at scan creation (see create_scan); empty
         # means no credentialed step. Declared here so they are known options.
@@ -205,7 +191,7 @@ def default_options() -> dict:
 # suffix, so tool-prefixed variants (nmap_vuln_scripts, zap_script) are covered
 # too -- deriving the allow-list from adapters must not reopen them.
 _FORBIDDEN_OPTIONS = frozenset({
-    "args", "wordlist", "scripts", "script", "script_path",
+    "hydra_users", "hydra_passwords", "args", "wordlist", "scripts", "script", "script_path",
     "nmap_script", "nmap_scripts", "nuclei_templates",
     "extra_headers", "ffuf_extra_headers", "nuclei_extra_headers",
 })
@@ -352,6 +338,20 @@ def _coerce_option(key: str, value: Any, default: Any) -> Any:
     return str(value).strip()[:500]
 
 
+class PolicyError(ValueError):
+    pass
+
+
+def enforce_policy(options, tools=(), profile=None):
+    if profile in {"quick", "standard"} and options.get("zap_mode", "baseline") != "baseline":
+        raise PolicyError("Quick and Standard require ZAP baseline mode")
+    if ("hydra" in tools or options.get("allow_credential_attacks")
+            or options.get("hydra_acknowledge")):
+        raise PolicyError("Credential attacks are disabled by server policy")
+    if int(options.get("sqlmap_level", 1)) > 2 or int(options.get("sqlmap_risk", 1)) > 1:
+        raise PolicyError("Server policy limits sqlmap level to 2 and risk to 1")
+
+
 def sanitize_options(raw: dict | None) -> dict:
     """Validate operator options against the adapter-derived contract.
 
@@ -364,6 +364,8 @@ def sanitize_options(raw: dict | None) -> dict:
     opts = default_options()
     incoming = raw or {}
     for key in incoming:
+        if key in {"hydra_users", "hydra_passwords"}:
+            raise PolicyError("Inline credential lists are disabled")
         if forbidden_option(key):
             raise ValueError(f"unsupported scan option: {key}")
 
@@ -388,6 +390,7 @@ def sanitize_options(raw: dict | None) -> dict:
         opts["nmap_ports"] = opts["ports"]
     opts["ports"] = opts.get("ports") or opts.get("nmap_ports") or config.DEFAULT_PORTS
     opts["nmap_ports"] = opts.get("nmap_ports") or opts["ports"]
+    enforce_policy(opts)
     return opts
 
 
@@ -421,12 +424,29 @@ def _validate_scan_scope(targets: list[dict], max_hosts: int) -> None:
 
 
 def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> dict:
+    return _create(payload, approved_scope=approved_scope, proposal=False)
+
+
+def propose_scan(project_id: str, target_ids: list[str]) -> dict:
+    if not target_ids or len(target_ids) > 50:
+        raise ValueError("Select 1 to 50 existing targets")
+    payload = ScanCreate(project_id=project_id, target_ids=target_ids, profile="quick",
+                         name="MCP request · Quick review")
+    with db.transaction():
+        count = db.query_one("SELECT COUNT(*) AS n FROM scans WHERE project_id=? "
+                             "AND status='pending_approval'", (project_id,))["n"]
+        if count >= 10:
+            raise ValueError("Pending proposal limit reached")
+        return _create(payload, approved_scope=None, proposal=True)
+
+
+def _create(payload: ScanCreate, *, approved_scope, proposal: bool) -> dict:
     from .tools.registry import tool_names
 
     project = db.query_one("SELECT * FROM projects WHERE id = ?", (payload.project_id,))
     if not project:
         raise ValueError("project not found")
-    if config.REQUIRE_AUTHORIZATION and not payload.authorization.confirmed:
+    if not proposal and config.REQUIRE_AUTHORIZATION and not payload.authorization.confirmed:
         raise ValueError("authorization must be confirmed before a scan can be created")
 
     targets = db.query("SELECT * FROM targets WHERE project_id = ? ORDER BY created_at",
@@ -446,6 +466,7 @@ def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> d
     scan_type = payload.scan_type if payload.scan_type in config.SCAN_TYPES else "vulnerability"
     type_tools = set(config.SCAN_TYPES[scan_type]["tools"])
     requested = [t for t in (payload.tools or []) if t]
+    enforce_policy({}, requested)
     if requested:
         unknown = [t for t in requested if t not in known]
         if unknown:
@@ -465,6 +486,7 @@ def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> d
         raise ValueError("select at least one tool")
 
     options = sanitize_options(payload.options)
+    enforce_policy(options, tools, payload.profile)
     _validate_scan_scope([by_id[tid] for tid in selected_ids],
                          int(options.get("max_hosts", config.MAX_HOSTS)))
     supplied_options = payload.options or {}
@@ -503,22 +525,21 @@ def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> d
         f"{config.PROFILES.get(payload.profile, {}).get('label', 'Custom')} scan — "
         f"{project['name']}"
     )
-    # Every scan gets a real, dated authorization record over the exact asset set
-    # it is about to touch (prompt 01 section 4). The note stays for humans.
+    # A proposal has no authorization until a reviewer approves the snapshot.
     from . import evidence as evidence_module
 
-    authorization = evidence_module.create_authorization(
+    authorization = None if proposal else evidence_module.create_authorization(
         payload.project_id,
         purpose=(payload.authorization.note or f"scan: {name}")[:500],
         approver="operator", hosts=[by_id[tid]["value"] for tid in selected_ids])
     db.insert("scans", {
         "id": scan_id, "project_id": payload.project_id, "name": name[:160],
         "profile": payload.profile, "scan_type": scan_type,
-        "status": "queued", "progress": 0,
+        "status": "pending_approval" if proposal else "queued", "progress": 0,
         "enabled_tools": db.dumps(tools), "options": db.dumps(options),
         "stats": db.dumps({}), "error": None,
         "authorization_note": (payload.authorization.note or "").strip()[:1000],
-        "authorization_id": authorization["id"],
+        "authorization_id": authorization["id"] if authorization else "",
         "created_at": created, "started_at": None, "finished_at": None,
     })
     db.executemany("INSERT INTO scan_targets "
@@ -526,10 +547,55 @@ def create_scan(payload: ScanCreate, *, approved_scope: dict | None = None) -> d
                    "VALUES (?, ?, ?, ?, ?)",
                    [(scan_id, tid, by_id[tid]["value"], by_id[tid]["kind"],
                      by_id[tid].get("label") or "") for tid in selected_ids])
+    if proposal:
+        digest = snapshot_digest(get_scan_row(scan_id))
+        db.insert("scan_approvals", {"scan_id": scan_id, "digest": digest})
+        db.audit("scan.proposed", f"snapshot={digest}", scan_id=scan_id,
+                 project_id=payload.project_id, actor="mcp")
+        return get_scan(scan_id)
     db.audit("scan.created",
              f"profile={payload.profile} tools={','.join(tools)} targets={len(selected_ids)} "
              f"authz=\"{payload.authorization.note[:200]}\"",
              scan_id=scan_id, project_id=payload.project_id)
+    manager.submit(scan_id)
+    return get_scan(scan_id)
+
+
+def snapshot_digest(row):
+    fields = ("id", "project_id", "profile", "scan_type", "enabled_tools", "options")
+    data = {k: row[k] for k in fields}
+    data["scope"] = db.query("SELECT target_id, snapshot_value, snapshot_kind FROM scan_targets "
+                             "WHERE scan_id=? ORDER BY target_id", (row["id"],))
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def approve_scan(scan_id, digest):
+    from . import evidence
+
+    with db.transaction():
+        row = get_scan_row(scan_id)
+        approval = db.query_one("SELECT * FROM scan_approvals WHERE scan_id=?", (scan_id,))
+        if not approval or not row or row["status"] != "pending_approval":
+            raise ValueError("This request is no longer pending")
+        if digest != approval["digest"] or snapshot_digest(row) != digest:
+            raise ValueError("The proposal changed. Reject it and request a new review.")
+        targets = db.query("SELECT t.* FROM scan_targets st JOIN targets t ON t.id=st.target_id "
+                           "WHERE st.scan_id=? AND t.project_id=? AND t.value=st.snapshot_value "
+                           "AND t.kind=st.snapshot_kind", (scan_id, row["project_id"]))
+        if not targets or len(targets) != db.query_one(
+                "SELECT COUNT(*) AS n FROM scan_targets WHERE scan_id=?", (scan_id,))["n"]:
+            raise ValueError("Target scope changed. Reject and recreate this proposal.")
+        options = db.loads(row["options"], {})
+        enforce_policy(options, db.loads(row["enabled_tools"], []))
+        _validate_scan_scope(targets, int(options["max_hosts"]))
+        note = f"Console approval of MCP request {scan_id} · snapshot {digest}"
+        auth = evidence.create_authorization(row["project_id"], purpose=note,
+                                             approver="session", hosts=[t["value"] for t in targets])
+        db.execute("UPDATE scan_approvals SET approved_at=?, actor='session' WHERE scan_id=?",
+                   (db.now(), scan_id))
+        db.update("scans", scan_id, {"authorization_id": auth["id"],
+                                     "authorization_note": note, "status": "queued"})
+        db.audit("scan.approved", note, scan_id, row["project_id"], actor="session")
     manager.submit(scan_id)
     return get_scan(scan_id)
 
@@ -836,6 +902,8 @@ def get_scan(scan_id: str, include_detail: bool = True) -> dict | None:
     scan = serialize_scan(row, counts, conf)
     if not include_detail:
         return scan
+    if row["status"] == "pending_approval":
+        scan["approval_digest"] = snapshot_digest(row)
     scan["steps"] = [serialize_step(r) for r in db.query(
         "SELECT * FROM scan_steps WHERE scan_id = ? ORDER BY ord, started_at", (scan_id,))]
     scan["targets"] = [serialize_target(r) for r in db.query(

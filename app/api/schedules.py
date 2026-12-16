@@ -4,13 +4,13 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from ..models import ScheduleCreate, ScheduleUpdate
-from ..core import scheduler
+from ..core import scheduler, scanning
 
 router = APIRouter(tags=["schedules"])
 
 
 def _error(exc: Exception, status_code: int = 400) -> HTTPException:
-    return HTTPException(status_code, str(exc))
+    return HTTPException(422 if isinstance(exc, scanning.PolicyError) else status_code, str(exc))
 
 
 @router.get("/schedules")

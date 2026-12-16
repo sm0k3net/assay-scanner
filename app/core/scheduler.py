@@ -169,10 +169,8 @@ def create_schedule(payload: ScheduleCreate) -> dict:
     if not name:
         raise ValueError("schedule name is required")
     interval = _interval(payload.interval_hours)
-    try:
-        safe_options = scanning.sanitize_options(payload.options or {})
-    except ValueError as exc:
-        raise ValueError(str(exc)) from exc
+    safe_options = scanning.sanitize_options(payload.options or {})
+    scanning.enforce_policy(safe_options, payload.tools, payload.profile)
     schedule_id = db.uid("sch_")
     ts = db.now()
     now = utcnow()
@@ -211,10 +209,11 @@ def update_schedule(schedule_id: str, payload) -> dict:
             elif key in {"target_ids", "tools"}:
                 update[key] = db.dumps(_clean_list(data[key]))
             else:
-                try:
-                    update[key] = db.dumps(scanning.sanitize_options(data[key] or {}))
-                except ValueError as exc:
-                    raise ValueError(str(exc)) from exc
+                update[key] = db.dumps(scanning.sanitize_options(data[key] or {}))
+    if {"options", "profile", "tools"} & update.keys() or data.get("enabled"):
+        scanning.enforce_policy(db.loads(update.get("options", row["options"]), {}),
+                                db.loads(update.get("tools", row["tools"]), []),
+                                update.get("profile", row["profile"]))
     if data.get("interval_hours") is not None:
         update["interval_hours"] = _interval(data["interval_hours"])
     enabled = row.get("enabled")
@@ -271,7 +270,7 @@ def build_scan_payload(row: dict) -> ScanCreate:
         profile=row.get("profile") or "standard",
         target_ids=db.loads(row.get("target_ids"), []),
         tools=db.loads(row.get("tools"), []),
-        options=db.loads(row.get("options"), {}),
+        options=scanning.public_options(db.loads(row.get("options"), {})),
         authorization=Authorization(confirmed=approval["confirmed"], note=note[:1000]),
     )
 

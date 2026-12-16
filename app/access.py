@@ -1,4 +1,9 @@
 """Same-origin browser sessions and explicit API credentials."""
+import hashlib
+import logging
+import math
+from collections import OrderedDict, deque
+from threading import Lock
 import hmac
 import re
 import secrets
@@ -16,9 +21,44 @@ COOKIE = "assay_session"
 MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
+class FailureWindow:
+    """Bounded sliding windows per peer and opaque credential prefix."""
+
+    def __init__(self):
+        self.buckets = OrderedDict()
+        self.lock = Lock()
+
+    def record(self, peer, supplied, now):
+        keys = [("peer", peer)]
+        if supplied:
+            keys.append(("prefix", hashlib.sha256(supplied[:8].encode()).digest()))
+        retry = 0
+        with self.lock:
+            for key in keys:
+                times, until, strikes = self.buckets.pop(key, (deque(), 0, 0))
+                while times and times[0] <= now - config.AUTH_WINDOW:
+                    times.popleft()
+                if now >= until:
+                    if now >= until + config.AUTH_WINDOW:
+                        strikes = 0
+                    if len(times) >= config.AUTH_MAX_FAILURES:
+                        until = now + min(900, config.AUTH_WINDOW * 2 ** strikes)
+                        strikes = min(strikes + 1, 10)
+                        times.clear()
+                        logging.warning("Authentication throttled for peer %s", peer)
+                    else:
+                        times.append(now)
+                self.buckets[key] = times, until, strikes
+                retry = max(retry, math.ceil(until - now))
+            while len(self.buckets) > 4096:
+                self.buckets.popitem(last=False)
+        return retry
+
+
 class Access:
     def __init__(self, app):
         self.app = app
+        self.failures = FailureWindow()
         self.sessions: dict[str, float] = {}
 
     async def __call__(self, scope, receive, send):
@@ -46,12 +86,28 @@ class Access:
         auth = headers.get("authorization", "")
         if not supplied and auth.lower().startswith("bearer "):
             supplied = auth[7:]
-        explicit = bool(config.API_KEY) and hmac.compare_digest(
-            supplied.encode("latin1"), config.API_KEY.encode())
+        def matches(key):
+            return bool(key) and hmac.compare_digest(supplied.encode("latin1"), key.encode())
+
+        explicit = matches(config.API_KEY)
         token = request.cookies.get(COOKIE, "")
         now = time.monotonic()
         login = path == "/api/session" and request.method == "POST"
-        if not explicit and (login or self.sessions.get(token, 0) <= now):
+        if path == "/mcp":
+            # The instance key remains read-only on this transport for compatibility.
+            # A duplicate configured key must never elevate its holder.
+            write = matches(config.MCP_WRITE_KEY) and not (explicit or matches(config.MCP_READ_KEY))
+            explicit = explicit or matches(config.MCP_READ_KEY) or write
+            scope["assay.mcp_write"] = write
+        session = not (login or supplied or path == "/mcp") and self.sessions.get(token, 0) > now
+        scope["assay.session"] = session
+        if not explicit and not session:
+            if supplied or login:
+                peer = request.client.host if request.client else "unknown"
+                retry = self.failures.record(peer, supplied, now)
+                if retry:
+                    return await JSONResponse({"detail": "Too many failed attempts"}, 429,
+                                              headers={"Retry-After": str(retry)})(scope, receive, send)
             return await reject(401, "Authentication required")
         if request.method not in ("GET", "HEAD", "OPTIONS") and not explicit and not origin:
             return await reject(403, "Session writes require a same-origin request")

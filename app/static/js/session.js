@@ -14,7 +14,9 @@ async function start(login) {
       redirect: "error",
     });
     if (!response.ok) {
-      if (response.status === 401) {
+      if (response.status === 429) {
+        message.textContent = "Too many attempts. Retry in " + (response.headers.get("Retry-After") || 60) + " seconds.";
+      } else if (response.status === 401) {
         if (login) message.textContent = "The instance key was rejected.";
       } else {
         message.textContent = "Access denied. Check the instance address and host settings.";

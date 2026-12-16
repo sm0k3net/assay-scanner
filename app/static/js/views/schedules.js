@@ -24,7 +24,7 @@ const PROFILES = [
   ["deep", "Deep"],
   ["custom", "Custom"],
 ];
-const FALLBACK_TOOLS = ["nmap", "subfinder", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap", "sqlmap", "hydra"];
+const FALLBACK_TOOLS = ["nmap", "subfinder", "whatweb", "ffuf", "nuclei", "nikto", "searchsploit", "zap", "sqlmap"];
 
 function intervalLabel(hours) {
   const n = Number(hours || 24);
@@ -62,7 +62,7 @@ export async function schedulesView(ctx) {
       api.system({ signal: ctx.signal }).catch(() => null),
     ]);
     projects = (projectData?.items || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    if (system?.tools?.length) tools = system.tools.map((t) => t.name).filter(Boolean);
+    if (system?.tools?.length) tools = system.tools.map((t) => t.name).filter(name => name && name !== "hydra");
   } catch (error) {
     if (error?.name === "AbortError") return;
   }
